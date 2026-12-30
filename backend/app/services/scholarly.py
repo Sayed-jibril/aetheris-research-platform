@@ -1,0 +1,805 @@
+import asyncio
+import hashlib
+import html
+import io
+import re
+import xml.etree.ElementTree as ET
+from typing import Any
+import httpx
+from pypdf import PdfReader
+
+from ..config import settings
+from ..schemas import PaperAskRequest, PaperOut, PaperSearchRequest
+from .ollama_client import generate_json, generate_text
+
+
+def _clean_text(text: str | None) -> str:
+    if not text:
+        return ""
+    unescaped = html.unescape(html.unescape(text))
+    no_tags = re.sub(r"</?[a-zA-Z][^>]*>", " ", unescaped)
+    return re.sub(r"\s+", " ", no_tags).strip()
+
+
+def _reconstruct_openalex_abstract(inverted_index: dict[str, list[int]] | None) -> str:
+    if not inverted_index:
+        return ""
+    max_pos = 0
+    for positions in inverted_index.values():
+        if positions:
+            max_pos = max(max_pos, max(positions))
+    words = [""] * (max_pos + 1)
+    for word, positions in inverted_index.items():
+        for pos in positions:
+            if 0 <= pos <= max_pos:
+                words[pos] = word
+    return " ".join(w for w in words if w).strip()
+
+
+def _normalize_doi(doi: str | None) -> str | None:
+    if not doi:
+        return None
+    doi = doi.strip()
+    doi = re.sub(r"^https?://(dx\.)?doi\.org/", "", doi, flags=re.IGNORECASE)
+    return doi.lower() if doi else None
+
+
+def _paper_id_from_fields(doi: str | None, openalex_id: str | None, s2_id: str | None, arxiv_id: str | None, title: str) -> str:
+    key = doi or openalex_id or s2_id or arxiv_id or title.lower().strip()
+    return hashlib.sha1(key.encode("utf-8")).hexdigest()[:24]
+
+
+STOP_WORDS = {
+    "what", "are", "the", "how", "does", "for", "and", "with", "using", "from", "that", "this",
+    "into", "about", "which", "where", "when", "why", "can", "most", "effective", "methods",
+    "study", "studies", "paper", "papers", "research", "analysis", "review", "between", "among",
+    "impact", "effect", "effects", "role", "use", "used", "based", "new", "recent", "approach",
+}
+
+
+def _extract_content_terms(query: str) -> list[str]:
+    tokens = re.findall(r"[a-z0-9]{2,}", query.lower())
+    filtered = [t for t in tokens if t not in STOP_WORDS and len(t) >= 3 and not re.fullmatch(r"(19|20)\d{2}", t)]
+    return filtered if filtered else [t for t in tokens if len(t) >= 2]
+
+
+def _score_relevance(query: str, title: str, abstract: str, citations: int) -> tuple[float, str]:
+    q_terms = _extract_content_terms(query)
+    if not q_terms:
+        return 0.5, "Matched general search query"
+    title_l = title.lower()
+    abs_l = abstract.lower()
+    combined = f"{title_l} {abs_l}"
+
+    title_hits = [t for t in q_terms if t in title_l]
+    abs_hits = [t for t in q_terms if t in abs_l and t not in title_hits]
+    covered = len(set(title_hits) | set(abs_hits))
+    coverage = covered / len(set(q_terms))
+
+    # Bigram phrase bonus
+    bigram_hits = 0
+    for i in range(len(q_terms) - 1):
+        if f"{q_terms[i]} {q_terms[i + 1]}" in combined:
+            bigram_hits += 1
+
+    title_ratio = len(set(title_hits)) / len(set(q_terms))
+    cite_boost = min(0.12, (citations ** 0.22) * 0.025) if citations > 0 and coverage >= 0.4 else 0.0
+    phrase_boost = min(0.18, bigram_hits * 0.09)
+    score = round(min(0.99, 0.15 + coverage * 0.45 + title_ratio * 0.25 + phrase_boost + cite_boost), 2)
+
+    reasons = []
+    if title_hits:
+        reasons.append(f"title matches {', '.join(list(dict.fromkeys(title_hits))[:3])}")
+    if abs_hits:
+        reasons.append(f"abstract covers {', '.join(list(dict.fromkeys(abs_hits))[:3])}")
+    if bigram_hits:
+        reasons.append("exact phrase match")
+    if citations >= 100 and coverage >= 0.4:
+        reasons.append(f"{citations:,} citations")
+    explanation = "; ".join(reasons).capitalize() if reasons else "Partial metadata match"
+    return score, explanation
+
+
+async def _rewrite_query_with_llm(raw_query: str) -> dict[str, Any]:
+    """Decompose natural-language query into clean scholarly keywords, strict arXiv Boolean syntax, and inclusion criteria."""
+    prompt = (
+        f"Research Query: {raw_query}\n\n"
+        "Return a JSON object with:\n"
+        "- clean_keywords (string: 3 to 6 core scientific terms, no filler words like 'what are the')\n"
+        "- arxiv_terms (list of 2 to 4 core technical terms for strict AND matching in title/abstract)\n"
+        "- criteria (list of 2 concise inclusion criteria a paper must satisfy to be truly relevant)\n"
+    )
+    parsed = await generate_json(prompt, timeout=10.0)
+    if isinstance(parsed, dict) and parsed.get("clean_keywords"):
+        return parsed
+    terms = _extract_content_terms(raw_query)
+    return {
+        "clean_keywords": " ".join(terms[:6]) or raw_query,
+        "arxiv_terms": terms[:3],
+        "criteria": [f"Directly addresses {raw_query}"],
+    }
+
+
+async def _llm_relevance_gate(
+    query: str,
+    criteria: list[str],
+    candidates: list[PaperOut],
+) -> list[PaperOut]:
+    """Batch-score candidates 0-3 against explicit criteria and strictly exclude off-topic papers (< 2)."""
+    if not candidates:
+        return []
+    sample = candidates[:64]
+
+    async def _score_chunk(chunk: list[tuple[int, PaperOut]]) -> dict[int, tuple[int, str]]:
+        lines = [
+            f"{i}: {p.title} ({p.year or 'n.d.'}) — {(p.tldr or p.abstract or p.venue)[:180]}"
+            for i, p in chunk
+        ]
+        prompt = (
+            f"Query: {query}\n"
+            f"Inclusion Criteria: {'; '.join(criteria)}\n\n"
+            "Rate each candidate paper strictly from 0 to 3:\n"
+            "3 = Directly answers/studies the query\n"
+            "2 = Clearly relevant to the core topic\n"
+            "1 = Tangential or only shares a generic word\n"
+            "0 = Completely irrelevant\n\n"
+            "Candidates:\n" + "\n".join(lines) + "\n\n"
+            "Return ONLY a JSON array of objects: [{\"i\": 0, \"s\": 3, \"r\": \"brief reason\"}]"
+        )
+        judged = await generate_json(prompt, timeout=16.0)
+        out: dict[int, tuple[int, str]] = {}
+        if isinstance(judged, list):
+            for row in judged:
+                if isinstance(row, dict) and isinstance(row.get("i"), int) and isinstance(row.get("s"), (int, float)):
+                    out[row["i"]] = (int(row["s"]), str(row.get("r") or "").strip())
+        return out
+
+    indexed = list(enumerate(sample))
+    chunk_results = await asyncio.gather(
+        *(_score_chunk(indexed[k : k + 32]) for k in range(0, len(indexed), 32))
+    )
+    scores_map: dict[int, tuple[int, str]] = {}
+    for cr in chunk_results:
+        scores_map.update(cr)
+
+    if not scores_map:
+        terms = _extract_content_terms(query)
+        if len(terms) >= 2:
+            return [p for p in candidates if p.relevance_score >= 0.34]
+        return candidates
+
+    kept: list[PaperOut] = []
+    for idx, p in indexed:
+        if idx in scores_map:
+            s, reason = scores_map[idx]
+            if s < 2:
+                continue
+            p.relevance_score = 0.96 if s >= 3 else 0.78
+            if reason:
+                p.match_explanation = reason
+            kept.append(p)
+        elif p.relevance_score >= 0.45:
+            kept.append(p)
+
+    for p in candidates[64:]:
+        if p.relevance_score >= 0.45:
+            kept.append(p)
+    return kept
+
+
+async def search_openalex(client: httpx.AsyncClient, req: PaperSearchRequest, clean_query: str | None = None) -> list[PaperOut]:
+    filters = []
+    if req.year_from and req.year_to:
+        filters.append(f"publication_year:{req.year_from}-{req.year_to}")
+    elif req.year_from:
+        filters.append(f"publication_year:>{req.year_from - 1}")
+    elif req.year_to:
+        filters.append(f"publication_year:<{req.year_to + 1}")
+    if req.open_access_only:
+        filters.append("is_oa:true")
+    if req.global_south_only:
+        filters.append("authorships.institutions.is_global_south:true")
+    if req.min_citations:
+        filters.append(f"cited_by_count:>{req.min_citations - 1}")
+
+    params: dict[str, Any] = {
+        "search": clean_query or req.query,
+        "per-page": min(req.limit, 50),
+        "mailto": settings.polite_email,
+    }
+    if filters:
+        params["filter"] = ",".join(filters)
+
+    try:
+        resp = await client.get("https://api.openalex.org/works", params=params)
+        if resp.status_code != 200:
+            return []
+        results = resp.json().get("results", [])
+    except Exception:
+        return []
+
+    papers: list[PaperOut] = []
+    for item in results:
+        title = _clean_text(item.get("title"))
+        if not title:
+            continue
+        doi = _normalize_doi(item.get("doi"))
+        oa_id = (item.get("id") or "").replace("https://openalex.org/", "")
+        abstract = _clean_text(_reconstruct_openalex_abstract(item.get("abstract_inverted_index")))
+        authors = [
+            _clean_text(a.get("author", {}).get("display_name"))
+            for a in (item.get("authorships") or [])[:8]
+            if a.get("author", {}).get("display_name")
+        ]
+        is_gs = any(
+            inst.get("is_global_south")
+            for a in (item.get("authorships") or [])
+            for inst in (a.get("institutions") or [])
+        )
+        primary_loc = item.get("primary_location") or {}
+        best_oa = item.get("best_oa_location") or {}
+        venue = _clean_text((primary_loc.get("source") or {}).get("display_name"))
+        pdf_url = best_oa.get("pdf_url") or primary_loc.get("pdf_url")
+        oa_info = item.get("open_access") or {}
+        is_oa = bool(oa_info.get("is_oa"))
+        citations = int(item.get("cited_by_count") or 0)
+        topics = [t.get("display_name", "") for t in (item.get("topics") or [])[:4] if t.get("display_name")]
+        url = (f"https://doi.org/{doi}" if doi else item.get("id") or "")
+        score, explanation = _score_relevance(req.query, title, abstract, citations)
+
+        papers.append(
+            PaperOut(
+                id=_paper_id_from_fields(doi, oa_id, None, None, title),
+                doi=doi,
+                openalex_id=oa_id,
+                title=title,
+                authors=authors,
+                year=item.get("publication_year"),
+                venue=venue,
+                abstract=abstract,
+                url=url,
+                pdf_url=pdf_url,
+                is_open_access=is_oa,
+                citation_count=citations,
+                source_provider="openalex",
+                topics=topics,
+                is_global_south=is_gs,
+                relevance_score=score,
+                match_explanation=explanation,
+            )
+        )
+    return papers
+
+
+async def search_semantic_scholar(client: httpx.AsyncClient, req: PaperSearchRequest, clean_query: str | None = None) -> list[PaperOut]:
+    params: dict[str, Any] = {
+        "query": clean_query or req.query,
+        "limit": min(req.limit, 40),
+        "fields": "paperId,externalIds,title,authors,year,venue,abstract,tldr,url,openAccessPdf,isOpenAccess,citationCount,influentialCitationCount,fieldsOfStudy",
+    }
+    if req.year_from or req.year_to:
+        y_from = req.year_from or ""
+        y_to = req.year_to or ""
+        params["year"] = f"{y_from}-{y_to}"
+    if req.open_access_only:
+        params["openAccessPdf"] = ""
+    if req.min_citations:
+        params["minCitationCount"] = req.min_citations
+
+    try:
+        headers = {"User-Agent": f"AetherisResearchOS/1.0 (mailto:{settings.polite_email})"}
+        resp = await client.get("https://api.semanticscholar.org/graph/v1/paper/search", params=params, headers=headers)
+        if resp.status_code == 429:
+            await asyncio.sleep(1.1)
+            resp = await client.get("https://api.semanticscholar.org/graph/v1/paper/search", params=params, headers=headers)
+        if resp.status_code != 200:
+            return []
+        data = resp.json().get("data", [])
+    except Exception:
+        return []
+
+    papers: list[PaperOut] = []
+    for item in data:
+        title = (item.get("title") or "").strip()
+        if not title:
+            continue
+        ext = item.get("externalIds") or {}
+        doi = _normalize_doi(ext.get("DOI"))
+        arxiv_id = ext.get("ArXiv")
+        s2_id = item.get("paperId")
+        abstract = (item.get("abstract") or "").strip()
+        tldr = ((item.get("tldr") or {}).get("text") or "").strip()
+        authors = [a.get("name", "") for a in (item.get("authors") or [])[:8] if a.get("name")]
+        oa_pdf = (item.get("openAccessPdf") or {}).get("url")
+        citations = int(item.get("citationCount") or 0)
+        influential = int(item.get("influentialCitationCount") or 0)
+        score, explanation = _score_relevance(req.query, title, abstract or tldr, citations)
+
+        papers.append(
+            PaperOut(
+                id=_paper_id_from_fields(doi, None, s2_id, arxiv_id, title),
+                doi=doi,
+                s2_id=s2_id,
+                arxiv_id=arxiv_id,
+                title=title,
+                authors=authors,
+                year=item.get("year"),
+                venue=(item.get("venue") or "").strip(),
+                abstract=abstract,
+                tldr=tldr,
+                url=item.get("url") or (f"https://doi.org/{doi}" if doi else ""),
+                pdf_url=oa_pdf,
+                is_open_access=bool(item.get("isOpenAccess") or oa_pdf),
+                citation_count=citations,
+                influential_citation_count=influential,
+                source_provider="semanticscholar",
+                topics=(item.get("fieldsOfStudy") or [])[:4],
+                relevance_score=score,
+                match_explanation=explanation,
+            )
+        )
+    return papers
+
+
+async def search_arxiv(client: httpx.AsyncClient, req: PaperSearchRequest, arxiv_terms: list[str] | None = None) -> list[PaperOut]:
+    terms = [t for t in (arxiv_terms or _extract_content_terms(req.query)) if t][:3]
+    if len(terms) >= 2:
+        arxiv_q = " AND ".join(f'(ti:"{t}" OR abs:"{t}")' for t in terms)
+    else:
+        arxiv_q = f"all:{req.query}"
+    params = {
+        "search_query": arxiv_q,
+        "start": 0,
+        "max_results": min(req.limit, 35),
+    }
+    try:
+        resp = await client.get("http://export.arxiv.org/api/query", params=params)
+        if resp.status_code != 200:
+            return []
+        root = ET.fromstring(resp.text)
+    except Exception:
+        return []
+
+    ns = {"atom": "http://www.w3.org/2005/Atom"}
+    papers: list[PaperOut] = []
+    for entry in root.findall("atom:entry", ns):
+        title = " ".join((entry.findtext("atom:title", default="", namespaces=ns) or "").split())
+        if not title:
+            continue
+        abstract = " ".join((entry.findtext("atom:summary", default="", namespaces=ns) or "").split())
+        entry_id = entry.findtext("atom:id", default="", namespaces=ns) or ""
+        arxiv_id = entry_id.split("/abs/")[-1].split("v")[0] if "/abs/" in entry_id else None
+        published = entry.findtext("atom:published", default="", namespaces=ns) or ""
+        year = int(published[:4]) if published[:4].isdigit() else None
+        if req.year_from and year and year < req.year_from:
+            continue
+        if req.year_to and year and year > req.year_to:
+            continue
+        authors = [
+            a.findtext("atom:name", default="", namespaces=ns)
+            for a in entry.findall("atom:author", ns)[:8]
+            if a.findtext("atom:name", default="", namespaces=ns)
+        ]
+        pdf_url = f"https://arxiv.org/pdf/{arxiv_id}.pdf" if arxiv_id else None
+        score, explanation = _score_relevance(req.query, title, abstract, 0)
+        papers.append(
+            PaperOut(
+                id=_paper_id_from_fields(None, None, None, arxiv_id, title),
+                arxiv_id=arxiv_id,
+                title=title,
+                authors=authors,
+                year=year,
+                venue="arXiv Preprint",
+                abstract=abstract,
+                url=entry_id,
+                pdf_url=pdf_url,
+                is_open_access=True,
+                citation_count=0,
+                source_provider="arxiv",
+                topics=["Preprint"],
+                relevance_score=score,
+                match_explanation=explanation,
+            )
+        )
+    return papers
+
+
+async def search_pubmed(client: httpx.AsyncClient, req: PaperSearchRequest, clean_query: str | None = None) -> list[PaperOut]:
+    q_terms = _extract_content_terms(clean_query or req.query)[:4]
+    pm_term = " AND ".join(f"{t}[Title/Abstract]" for t in q_terms) if len(q_terms) >= 2 else (clean_query or req.query)
+    try:
+        esearch = await client.get(
+            "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi",
+            params={"db": "pubmed", "term": pm_term, "retmode": "json", "retmax": min(req.limit, 25)},
+        )
+        if esearch.status_code != 200:
+            return []
+        id_list = (esearch.json().get("esearchresult") or {}).get("idlist") or []
+        if not id_list:
+            return []
+        esum = await client.get(
+            "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi",
+            params={"db": "pubmed", "id": ",".join(id_list), "retmode": "json"},
+        )
+        if esum.status_code != 200:
+            return []
+        result = esum.json().get("result") or {}
+    except Exception:
+        return []
+
+    papers: list[PaperOut] = []
+    for pmid in id_list:
+        item = result.get(str(pmid))
+        if not isinstance(item, dict):
+            continue
+        title = (item.get("title") or "").strip().rstrip(".")
+        if not title:
+            continue
+        pubdate = item.get("pubdate") or ""
+        year_m = re.search(r"\b(19|20)\d{2}\b", pubdate)
+        year = int(year_m.group(0)) if year_m else None
+        if req.year_from and year and year < req.year_from:
+            continue
+        if req.year_to and year and year > req.year_to:
+            continue
+        doi = None
+        for aid in item.get("articleids") or []:
+            if aid.get("idtype") == "doi":
+                doi = _normalize_doi(aid.get("value"))
+                break
+        authors = [a.get("name", "") for a in (item.get("authors") or [])[:6] if a.get("name")]
+        venue = (item.get("fulljournalname") or item.get("source") or "").strip()
+        url = f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
+        score, explanation = _score_relevance(req.query, title, venue, 0)
+        papers.append(
+            PaperOut(
+                id=_paper_id_from_fields(doi, None, None, None, title),
+                doi=doi,
+                title=title,
+                authors=authors,
+                year=year,
+                venue=venue,
+                abstract="",
+                url=url,
+                pdf_url=None,
+                is_open_access=False,
+                citation_count=0,
+                source_provider="pubmed",
+                topics=["Biomedical / PubMed"],
+                relevance_score=score,
+                match_explanation=explanation,
+            )
+        )
+    return papers
+
+
+async def search_crossref(client: httpx.AsyncClient, req: PaperSearchRequest) -> list[PaperOut]:
+    params: dict[str, Any] = {
+        "query": req.query,
+        "rows": min(req.limit, 25),
+        "mailto": settings.polite_email,
+    }
+    try:
+        resp = await client.get("https://api.crossref.org/works", params=params)
+        if resp.status_code != 200:
+            return []
+        items = (resp.json().get("message") or {}).get("items") or []
+    except Exception:
+        return []
+
+    papers: list[PaperOut] = []
+    for item in items:
+        titles = item.get("title") or []
+        title = _clean_text(titles[0] if titles else "")
+        if not title:
+            continue
+        doi = _normalize_doi(item.get("DOI"))
+        date_parts = ((item.get("published") or item.get("issued") or {}).get("date-parts") or [[]])[0]
+        year = int(date_parts[0]) if date_parts and str(date_parts[0]).isdigit() else None
+        if req.year_from and year and year < req.year_from:
+            continue
+        if req.year_to and year and year > req.year_to:
+            continue
+        authors = [
+            f"{a.get('given', '')} {a.get('family', '')}".strip()
+            for a in (item.get("author") or [])[:6]
+            if a.get("family") or a.get("given")
+        ]
+        venue = _clean_text((item.get("container-title") or [""])[0])
+        abstract = _clean_text(re.sub(r"<[^>]+>", " ", (item.get("abstract") or "")))
+        citations = int(item.get("is-referenced-by-count") or 0)
+        if req.min_citations and citations < req.min_citations:
+            continue
+        score, explanation = _score_relevance(req.query, title, abstract, citations)
+        papers.append(
+            PaperOut(
+                id=_paper_id_from_fields(doi, None, None, None, title),
+                doi=doi,
+                title=title,
+                authors=authors,
+                year=year,
+                venue=venue,
+                abstract=abstract,
+                url=f"https://doi.org/{doi}" if doi else (item.get("URL") or ""),
+                pdf_url=None,
+                is_open_access=False,
+                citation_count=citations,
+                source_provider="crossref",
+                topics=(item.get("subject") or [])[:3],
+                relevance_score=score,
+                match_explanation=explanation,
+            )
+        )
+    return papers
+
+
+async def federated_search(req: PaperSearchRequest) -> list[PaperOut]:
+    # Stage 1: LLM Query Decomposition into clean scholarly keywords & strict Boolean terms
+    plan = await _rewrite_query_with_llm(req.query)
+    clean_q = str(plan.get("clean_keywords") or req.query).strip()
+    arxiv_terms = plan.get("arxiv_terms") if isinstance(plan.get("arxiv_terms"), list) else None
+    criteria = plan.get("criteria") if isinstance(plan.get("criteria"), list) else [req.query]
+
+    # Fetch wider candidate pool so strict relevance gate can discard off-topic hits cleanly
+    wide_req = req.model_copy(update={"limit": min(max(req.limit * 2, 30), 100)})
+
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+        tasks = []
+        if "openalex" in req.sources:
+            tasks.append(search_openalex(client, wide_req, clean_q))
+        if "semanticscholar" in req.sources:
+            tasks.append(search_semantic_scholar(client, wide_req, clean_q))
+        if "arxiv" in req.sources:
+            tasks.append(search_arxiv(client, wide_req, arxiv_terms))
+        if "pubmed" in req.sources:
+            tasks.append(search_pubmed(client, wide_req, clean_q))
+        if "crossref" in req.sources:
+            tasks.append(search_crossref(client, wide_req))
+
+        batches = await asyncio.gather(*tasks, return_exceptions=True)
+
+    # Deduplicate by normalized DOI, then normalized title (catches preprints vs published)
+    merged: dict[str, PaperOut] = {}
+    title_index: dict[str, str] = {}
+    for batch in batches:
+        if isinstance(batch, Exception):
+            continue
+        for p in batch:
+            norm_title = re.sub(r"[^a-z0-9]", "", p.title.lower())[:80]
+            doi_key = f"doi:{p.doi}" if p.doi else None
+            dedup_key = title_index.get(norm_title) or doi_key or f"title:{norm_title}"
+            existing = merged.get(dedup_key)
+            if not existing:
+                if not p.pdf_url:
+                    p.is_open_access = False
+                merged[dedup_key] = p
+                if norm_title:
+                    title_index[norm_title] = dedup_key
+            else:
+                # Merge richer metadata
+                if not existing.abstract and p.abstract:
+                    existing.abstract = p.abstract
+                if not existing.tldr and p.tldr:
+                    existing.tldr = p.tldr
+                if not existing.pdf_url and p.pdf_url:
+                    existing.pdf_url = p.pdf_url
+                    existing.is_open_access = True
+                if not existing.doi and p.doi:
+                    existing.doi = p.doi
+                if p.citation_count > existing.citation_count:
+                    existing.citation_count = p.citation_count
+                if p.influential_citation_count > existing.influential_citation_count:
+                    existing.influential_citation_count = p.influential_citation_count
+                if p.s2_id and not existing.s2_id:
+                    existing.s2_id = p.s2_id
+                if p.openalex_id and not existing.openalex_id:
+                    existing.openalex_id = p.openalex_id
+                if p.is_global_south:
+                    existing.is_global_south = True
+                existing.relevance_score = max(existing.relevance_score, p.relevance_score)
+
+    # Filter out off-topic noise (e.g. solar astrophysics on microgrid/energy queries) & zero-keyword-hit nonsense
+    q_lower = req.query.lower()
+    is_energy_query = any(k in q_lower for k in ("microgrid", "photovoltaic", "forecasting", "power", "battery", "grid", "renewable", "solar energy"))
+    astro_noise = ("solar flare", "heliosphere", "coronal", "neutrino", "magnetic cloud", "chromosphere", "photosphere", "sunspot", "solar wind", "solar cycle", "meridional flow", "dynamo")
+    gs_terms = ("africa", "sub-saharan", "kenya", "nigeria", "ghana", "ethiopia", "tanzania", "uganda", "rwanda", "south africa", "zambia", "zimbabwe", "india", "bangladesh", "pakistan", "indonesia", "brazil", "developing countr", "global south")
+
+    content_terms = _extract_content_terms(req.query)
+    candidates: list[PaperOut] = []
+    any_term_hit = False
+    for p in merged.values():
+        text_l = f"{p.title} {p.abstract}".lower()
+        if is_energy_query and any(bad in text_l for bad in astro_noise):
+            continue
+        if not p.is_global_south and any(gs in text_l for gs in gs_terms):
+            p.is_global_south = True
+        if content_terms and any(t in text_l for t in content_terms):
+            any_term_hit = True
+        if not (p.abstract or p.tldr):
+            p.relevance_score = round(max(0.05, p.relevance_score - 0.14), 2)
+        candidates.append(p)
+
+    # Graceful empty state for nonsense/unmatched queries (never return unrelated fallback papers)
+    if content_terms and not any_term_hit:
+        return []
+
+    if req.min_citations:
+        candidates = [p for p in candidates if p.citation_count >= req.min_citations]
+    if req.open_access_only:
+        def _is_direct_pdf(u: str | None) -> bool:
+            if not u:
+                return False
+            ul = u.lower()
+            if "/doi/full/" in ul or "/article/am/" in ul:
+                return False
+            return ".pdf" in ul or "/pdf" in ul or "arxiv.org/pdf" in ul or "europepmc.org" in ul
+        candidates = [p for p in candidates if p.is_open_access and _is_direct_pdf(p.pdf_url)]
+
+    # Pre-sort by heuristic score before Stage 3 LLM Relevance Gate
+    candidates.sort(key=lambda x: (x.relevance_score, 1 if (x.abstract or x.tldr) else 0, x.citation_count), reverse=True)
+    candidates = await _llm_relevance_gate(req.query, [str(c) for c in criteria], candidates)
+
+    if req.sort_by == "recent":
+        ranked = sorted(candidates, key=lambda x: (x.year or 0, x.relevance_score), reverse=True)
+    elif req.sort_by == "citations":
+        ranked = sorted(candidates, key=lambda x: (x.citation_count, x.relevance_score), reverse=True)
+    else:
+        ranked = sorted(
+            candidates,
+            key=lambda x: (x.relevance_score + (0.06 if (x.year or 0) >= 2023 else 0.0) + (0.05 if (x.abstract or x.tldr) else 0.0), x.citation_count),
+            reverse=True,
+        )
+    return ranked[: req.limit]
+
+
+async def fetch_paper_citations(
+    paper_id: str,
+    direction: str = "citations",
+    openalex_id: str | None = None,
+    s2_id: str | None = None,
+    doi: str | None = None,
+) -> list[PaperOut]:
+    """Fetch forward (citations) or backward (references) papers via Semantic Scholar or OpenAlex (resolving DOI if needed)."""
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        clean_doi = _normalize_doi(doi)
+        if not openalex_id and not s2_id and clean_doi:
+            try:
+                lookup = await client.get(
+                    f"https://api.openalex.org/works/https://doi.org/{clean_doi}",
+                    params={"mailto": settings.polite_email},
+                )
+                if lookup.status_code == 200:
+                    openalex_id = (lookup.json().get("id") or "").replace("https://openalex.org/", "")
+            except Exception:
+                pass
+        if s2_id:
+            endpoint = "citations" if direction == "citations" else "references"
+            url = f"https://api.semanticscholar.org/graph/v1/paper/{s2_id}/{endpoint}"
+            try:
+                resp = await client.get(
+                    url,
+                    params={"limit": 15, "fields": "paperId,externalIds,title,authors,year,venue,abstract,citationCount,isOpenAccess,openAccessPdf"},
+                )
+                if resp.status_code == 200:
+                    key = "citingPaper" if direction == "citations" else "citedPaper"
+                    out: list[PaperOut] = []
+                    for row in resp.json().get("data", []):
+                        item = row.get(key) or {}
+                        title = (item.get("title") or "").strip()
+                        if not title:
+                            continue
+                        ext = item.get("externalIds") or {}
+                        doi = _normalize_doi(ext.get("DOI"))
+                        oa_pdf = (item.get("openAccessPdf") or {}).get("url")
+                        out.append(
+                            PaperOut(
+                                id=_paper_id_from_fields(doi, None, item.get("paperId"), ext.get("ArXiv"), title),
+                                doi=doi,
+                                s2_id=item.get("paperId"),
+                                title=title,
+                                authors=[a.get("name", "") for a in (item.get("authors") or [])[:6] if a.get("name")],
+                                year=item.get("year"),
+                                venue=(item.get("venue") or "").strip(),
+                                abstract=(item.get("abstract") or "").strip(),
+                                url=f"https://doi.org/{doi}" if doi else "",
+                                pdf_url=oa_pdf,
+                                is_open_access=bool(item.get("isOpenAccess") or oa_pdf),
+                                citation_count=int(item.get("citationCount") or 0),
+                                source_provider="semanticscholar",
+                                match_explanation=f"{'Cites' if direction == 'citations' else 'Cited by'} selected paper",
+                            )
+                        )
+                    return out
+            except Exception:
+                pass
+
+        if openalex_id:
+            clean_oa = openalex_id.replace("https://openalex.org/", "")
+            filter_expr = f"cites:{clean_oa}" if direction == "citations" else f"cited_by:{clean_oa}"
+            try:
+                resp = await client.get(
+                    "https://api.openalex.org/works",
+                    params={"filter": filter_expr, "per-page": 15, "mailto": settings.polite_email},
+                )
+                if resp.status_code == 200:
+                    out = []
+                    for item in resp.json().get("results", []):
+                        title = (item.get("title") or "").strip()
+                        if not title:
+                            continue
+                        doi = _normalize_doi(item.get("doi"))
+                        oa = item.get("id", "").replace("https://openalex.org/", "")
+                        out.append(
+                            PaperOut(
+                                id=_paper_id_from_fields(doi, oa, None, None, title),
+                                doi=doi,
+                                openalex_id=oa,
+                                title=title,
+                                authors=[a.get("author", {}).get("display_name", "") for a in (item.get("authorships") or [])[:6]],
+                                year=item.get("publication_year"),
+                                venue=((item.get("primary_location") or {}).get("source") or {}).get("display_name", ""),
+                                abstract=_reconstruct_openalex_abstract(item.get("abstract_inverted_index")),
+                                url=f"https://doi.org/{doi}" if doi else item.get("id", ""),
+                                pdf_url=(item.get("best_oa_location") or {}).get("pdf_url"),
+                                is_open_access=bool((item.get("open_access") or {}).get("is_oa")),
+                                citation_count=int(item.get("cited_by_count") or 0),
+                                source_provider="openalex",
+                                match_explanation=f"{'Cites' if direction == 'citations' else 'Cited by'} selected paper",
+                            )
+                        )
+                    return out
+            except Exception:
+                pass
+    return []
+
+
+async def ask_single_paper(payload: PaperAskRequest) -> dict[str, Any]:
+    """Answer a question grounded in a specific paper's OA PDF (if reachable) or abstract/TLDR."""
+    evidence_text = ""
+    source_used = "Abstract & Metadata"
+
+    if payload.pdf_url:
+        try:
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+                resp = await client.get(payload.pdf_url, headers={"User-Agent": "AetherisResearchOS/1.0"})
+                if resp.status_code == 200 and b"%PDF" in resp.content[:1024]:
+                    reader = PdfReader(io.BytesIO(resp.content))
+                    q_terms = set(_extract_content_terms(payload.question))
+                    scored_pages: list[tuple[int, int, str]] = []
+                    for i, page in enumerate(reader.pages[:16], start=1):
+                        txt = _clean_text(page.extract_text())
+                        if txt:
+                            hits = sum(1 for t in q_terms if t in txt.lower())
+                            scored_pages.append((hits, i, txt))
+                    scored_pages.sort(key=lambda x: (x[0], -x[1]), reverse=True)
+                    top_pages = sorted(scored_pages[:6], key=lambda x: x[1])
+                    if top_pages:
+                        evidence_text = "\n\n".join(f"[Page {i}]: {txt[:950]}" for _, i, txt in top_pages)
+                        source_used = f"Open-Access PDF ({len(reader.pages)} pages, top {len(top_pages)} relevant)"
+        except Exception:
+            pass
+
+    if not evidence_text:
+        evidence_text = "\n".join(p for p in [payload.tldr, payload.abstract] if p).strip()
+
+    if not evidence_text:
+        return {
+            "answer": "This paper does not provide an abstract or open-access PDF text via the index, so I cannot answer content-specific questions without risking fabrication.",
+            "source_used": "Metadata only",
+        }
+
+    prompt = (
+        f"Paper Title: {payload.title}\n"
+        f"Source Material ({source_used}):\n{evidence_text[:5200]}\n\n"
+        f"User Question: {payload.question}\n\n"
+        "RULES FOR 100% ACCURACY:\n"
+        "1. Answer STRICTLY from the source material above. Never use outside/pretrained assumptions.\n"
+        "2. Cite page numbers inline like (Page 2) when present.\n"
+        "3. Include 1-2 brief verbatim supporting quotes from the source material.\n"
+        "4. If the source material does not state a requested detail (e.g., sample size, dataset, p-value), explicitly state: 'Not stated in the available source text.'"
+    )
+    llm_answer = await generate_text(prompt, timeout=35.0)
+    if not llm_answer:
+        llm_answer = f"**Grounded Excerpt ({source_used}):**\n\n{evidence_text[:650]}"
+
+    return {"answer": llm_answer, "source_used": source_used}
