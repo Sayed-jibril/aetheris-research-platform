@@ -312,7 +312,7 @@ export function DiscoverHub() {
               What would you like to research today?
             </h1>
             <p className="text-sm sm:text-base max-w-xl mx-auto" style={{ color: "var(--text-secondary)" }}>
-              Ask a scientific question, search 5 scholarly databases, or launch a full literature review—all grounded in real publications.
+              Ask a scientific question, search 9 scholarly databases, or launch a full literature review, all grounded in real publications.
             </p>
           </div>
         )}
