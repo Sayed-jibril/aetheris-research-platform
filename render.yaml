@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: aetheris-backend
+    name: evidelo-api
     runtime: python
     plan: free
     rootDir: backend
@@ -20,7 +20,7 @@ services:
         value: research-platform@example.org
 
   - type: web
-    name: aetheris-frontend
+    name: evidelo
     runtime: static
     rootDir: frontend
     buildCommand: npm install && npm run build
@@ -29,5 +29,5 @@ services:
       - key: NEXT_PUBLIC_API_URL
         fromService:
           type: web
-          name: aetheris-backend
+          name: evidelo-api
           property: host
