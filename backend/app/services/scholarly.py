@@ -291,15 +291,70 @@ async def search_semantic_scholar(client: httpx.AsyncClient, req: PaperSearchReq
         if settings.semantic_scholar_api_key:
             headers["x-api-key"] = settings.semantic_scholar_api_key
         resp = await client.get("https://api.semanticscholar.org/graph/v1/paper/search", params=params, headers=headers)
-        for attempt_wait in (1.4, 2.8):
-            if resp.status_code != 429:
-                break
-            retry_after = resp.headers.get("retry-after")
-            wait_s = min(float(retry_after), 4.0) if retry_after and retry_after.replace(".", "", 1).isdigit() else attempt_wait
-            await asyncio.sleep(wait_s)
-            resp = await client.get("https://api.semanticscholar.org/graph/v1/paper/search", params=params, headers=headers)
+        if settings.semantic_scholar_api_key:
+            for attempt_wait in (1.4, 2.8):
+                if resp.status_code != 429:
+                    break
+                retry_after = resp.headers.get("retry-after")
+                wait_s = min(float(retry_after), 4.0) if retry_after and retry_after.replace(".", "", 1).isdigit() else attempt_wait
+                await asyncio.sleep(wait_s)
+                resp = await client.get("https://api.semanticscholar.org/graph/v1/paper/search", params=params, headers=headers)
         if resp.status_code != 200:
-            return []
+            # Fallback: Semantic Scholar autocomplete endpoint works without an API key even when /paper/search returns 429
+            # Use concise original query (not expanded clean_keywords) because autocomplete performs title/phrase matching
+            ac_q = " ".join(req.query.split()[:4])
+            ac_resp = await client.get(
+                "https://api.semanticscholar.org/graph/v1/paper/autocomplete",
+                params={"query": ac_q},
+                headers=headers,
+            )
+            matches = ac_resp.json().get("matches", []) if ac_resp.status_code == 200 else []
+            if not matches and len(req.query.split()) > 2:
+                ac_resp2 = await client.get(
+                    "https://api.semanticscholar.org/graph/v1/paper/autocomplete",
+                    params={"query": " ".join(req.query.split()[:2])},
+                    headers=headers,
+                )
+                matches = ac_resp2.json().get("matches", []) if ac_resp2.status_code == 200 else []
+            if not matches:
+                return []
+            ac_papers: list[PaperOut] = []
+            for m in matches[: min(req.limit, 15)]:
+                s2_id = m.get("id")
+                title = (m.get("title") or "").strip()
+                if not title or not s2_id:
+                    continue
+                ay = (m.get("authorsYear") or "").strip()
+                year_m = re.search(r"\b(19|20)\d{2}\b", ay)
+                yr = int(year_m.group(0)) if year_m else None
+                if req.year_from and yr and yr < req.year_from:
+                    continue
+                if req.year_to and yr and yr > req.year_to:
+                    continue
+                author_part = re.sub(r",?\s*\b(19|20)\d{2}\b.*$", "", ay).strip()
+                authors = [author_part] if author_part else []
+                score, explanation = _score_relevance(req.query, title, "", 0)
+                ac_papers.append(
+                    PaperOut(
+                        id=_paper_id_from_fields(None, None, s2_id, None, title),
+                        s2_id=s2_id,
+                        title=title,
+                        authors=authors,
+                        year=yr,
+                        venue="Semantic Scholar",
+                        abstract="",
+                        tldr="",
+                        url=f"https://www.semanticscholar.org/paper/{s2_id}",
+                        is_open_access=False,
+                        citation_count=0,
+                        influential_citation_count=0,
+                        source_provider="semanticscholar",
+                        topics=[],
+                        relevance_score=score,
+                        match_explanation=f"{explanation} (Semantic Scholar index)",
+                    )
+                )
+            return ac_papers
         data = resp.json().get("data", [])
     except Exception:
         return []
