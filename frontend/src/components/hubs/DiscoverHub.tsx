@@ -29,6 +29,7 @@ import {
 import { MarkdownText } from "@/components/MarkdownText";
 import { CitationMappingView } from "@/components/modules/CitationMappingView";
 import { CustomSelect } from "@/components/ui/CustomSelect";
+import { DatabaseIcon, SCHOLARLY_DATABASES } from "@/components/ui/DatabaseIcon";
 import { api } from "@/lib/api";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import type { Paper } from "@/lib/types";
@@ -440,17 +441,7 @@ export function DiscoverHub() {
                 <span className="mr-1 font-medium" style={{ color: "var(--text-muted)" }}>
                   Databases:
                 </span>
-                {[
-                  { id: "openalex", label: "OpenAlex" },
-                  { id: "semanticscholar", label: "Semantic Scholar" },
-                  { id: "arxiv", label: "arXiv" },
-                  { id: "pubmed", label: "PubMed" },
-                  { id: "crossref", label: "Crossref" },
-                  { id: "europepmc", label: "Europe PMC" },
-                  { id: "doaj", label: "DOAJ" },
-                  { id: "openaire", label: "OpenAIRE" },
-                  { id: "hal", label: "HAL" },
-                ].map((db) => {
+                {SCHOLARLY_DATABASES.map((db) => {
                   const active = selectedSources.includes(db.id);
                   return (
                     <button
@@ -461,14 +452,15 @@ export function DiscoverHub() {
                           active ? prev.filter((x) => x !== db.id) : [...prev, db.id]
                         )
                       }
-                      className="rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
+                      className="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors"
                       style={{
                         backgroundColor: active ? "var(--accent-soft)" : "var(--bg-subtle)",
                         borderColor: active ? "var(--accent)" : "var(--border-subtle)",
                         color: active ? "var(--accent-text)" : "var(--text-secondary)",
                       }}
                     >
-                      {db.label}
+                      <DatabaseIcon provider={db.id} className="h-3.5 w-3.5 shrink-0" />
+                      <span>{db.label}</span>
                     </button>
                   );
                 })}
@@ -762,7 +754,8 @@ export function DiscoverHub() {
                       <div className="flex items-start justify-between gap-4">
                         <div className="space-y-1.5 flex-1 min-w-0">
                           <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                            <span className="rounded px-1.5 py-0.5 font-mono-code uppercase" style={{ backgroundColor: "var(--bg-subtle)", color: "var(--text-muted)" }}>
+                            <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono-code uppercase" style={{ backgroundColor: "var(--bg-subtle)", color: "var(--text-muted)" }}>
+                              <DatabaseIcon provider={p.source_provider} className="h-3 w-3 shrink-0" />
                               {p.source_provider}
                             </span>
                             {p.year && <span className="font-semibold">{p.year}</span>}
