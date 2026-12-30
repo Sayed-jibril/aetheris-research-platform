@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     mistral_api_key: str = ""
     mistral_api_key_backup: str = ""
     mistral_model: str = "mistral-small-latest"
+    semantic_scholar_api_key: str = ""
     polite_email: str = "research-platform@example.org"
     upload_dir: Path = UPLOAD_DIR
     cors_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]

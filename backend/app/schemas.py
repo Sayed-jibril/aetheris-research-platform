@@ -44,7 +44,7 @@ class PaperSearchRequest(BaseModel):
     open_access_only: bool = False
     global_south_only: bool = False
     min_citations: int | None = None
-    limit: int = Field(default=25, ge=1, le=100)
+    limit: int = Field(default=25, ge=1, le=200)
 
 
 class PaperAskRequest(BaseModel):
@@ -141,7 +141,7 @@ class AssistantQueryRequest(BaseModel):
     open_access_only: bool = False
     global_south_only: bool = False
     min_citations: int | None = None
-    limit: int = Field(default=25, ge=1, le=100)
+    limit: int = Field(default=25, ge=1, le=200)
 
 
 class ExportRequest(BaseModel):

@@ -274,7 +274,7 @@ async def search_openalex(client: httpx.AsyncClient, req: PaperSearchRequest, cl
 async def search_semantic_scholar(client: httpx.AsyncClient, req: PaperSearchRequest, clean_query: str | None = None) -> list[PaperOut]:
     params: dict[str, Any] = {
         "query": clean_query or req.query,
-        "limit": min(req.limit, 40),
+        "limit": min(req.limit, 100),
         "fields": "paperId,externalIds,title,authors,year,venue,abstract,tldr,url,openAccessPdf,isOpenAccess,citationCount,influentialCitationCount,fieldsOfStudy",
     }
     if req.year_from or req.year_to:
@@ -287,10 +287,16 @@ async def search_semantic_scholar(client: httpx.AsyncClient, req: PaperSearchReq
         params["minCitationCount"] = req.min_citations
 
     try:
-        headers = {"User-Agent": f"EvideloResearchOS/1.0 (mailto:{settings.polite_email})"}
+        headers: dict[str, str] = {"User-Agent": f"EvideloResearchOS/1.0 (mailto:{settings.polite_email})"}
+        if settings.semantic_scholar_api_key:
+            headers["x-api-key"] = settings.semantic_scholar_api_key
         resp = await client.get("https://api.semanticscholar.org/graph/v1/paper/search", params=params, headers=headers)
-        if resp.status_code == 429:
-            await asyncio.sleep(1.1)
+        for attempt_wait in (1.4, 2.8):
+            if resp.status_code != 429:
+                break
+            retry_after = resp.headers.get("retry-after")
+            wait_s = min(float(retry_after), 4.0) if retry_after and retry_after.replace(".", "", 1).isdigit() else attempt_wait
+            await asyncio.sleep(wait_s)
             resp = await client.get("https://api.semanticscholar.org/graph/v1/paper/search", params=params, headers=headers)
         if resp.status_code != 200:
             return []
@@ -541,7 +547,7 @@ async def federated_search(req: PaperSearchRequest) -> list[PaperOut]:
     criteria = plan.get("criteria") if isinstance(plan.get("criteria"), list) else [req.query]
 
     # Fetch wider candidate pool so strict relevance gate can discard off-topic hits cleanly
-    wide_req = req.model_copy(update={"limit": min(max(req.limit * 2, 30), 100)})
+    wide_req = req.model_copy(update={"limit": min(max(req.limit * 2, 30), 200)})
 
     async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
         tasks = []
@@ -676,9 +682,11 @@ async def fetch_paper_citations(
             endpoint = "citations" if direction == "citations" else "references"
             url = f"https://api.semanticscholar.org/graph/v1/paper/{s2_id}/{endpoint}"
             try:
+                s2_headers = {"x-api-key": settings.semantic_scholar_api_key} if settings.semantic_scholar_api_key else {}
                 resp = await client.get(
                     url,
                     params={"limit": 15, "fields": "paperId,externalIds,title,authors,year,venue,abstract,citationCount,isOpenAccess,openAccessPdf"},
+                    headers=s2_headers,
                 )
                 if resp.status_code == 200:
                     key = "citingPaper" if direction == "citations" else "citedPaper"

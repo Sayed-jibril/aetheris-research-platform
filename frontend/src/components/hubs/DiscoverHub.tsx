@@ -66,6 +66,7 @@ export function DiscoverHub() {
   const [query, setQuery] = useState("");
   const [sortBy, setSortBy] = useState<"relevance" | "recent" | "citations">("relevance");
   const [limit, setLimit] = useState(25);
+  const [customLimitMode, setCustomLimitMode] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [openAccessOnly, setOpenAccessOnly] = useState(false);
   const [globalSouthOnly, setGlobalSouthOnly] = useState(false);
@@ -365,8 +366,15 @@ export function DiscoverHub() {
 
               <div className="flex flex-wrap items-center gap-2">
                 <CustomSelect
-                  value={String(limit)}
-                  onChange={(v) => setLimit(Number(v))}
+                  value={customLimitMode || ![10, 25, 50, 100].includes(limit) ? "custom" : String(limit)}
+                  onChange={(v) => {
+                    if (v === "custom") {
+                      setCustomLimitMode(true);
+                    } else {
+                      setCustomLimitMode(false);
+                      setLimit(Number(v));
+                    }
+                  }}
                   ariaLabel="Number of papers"
                   align="right"
                   icon={<Hash className="h-3.5 w-3.5" style={{ color: "var(--text-muted)" }} />}
@@ -375,8 +383,29 @@ export function DiscoverHub() {
                     { value: "25", label: "Auto (25)" },
                     { value: "50", label: "50 papers" },
                     { value: "100", label: "100 papers" },
+                    { value: "custom", label: "Custom..." },
                   ]}
                 />
+                {(customLimitMode || ![10, 25, 50, 100].includes(limit)) && (
+                  <input
+                    type="number"
+                    min={1}
+                    max={200}
+                    value={limit}
+                    onChange={(e) => {
+                      const val = parseInt(e.target.value, 10);
+                      if (!Number.isNaN(val)) setLimit(Math.max(1, Math.min(200, val)));
+                    }}
+                    aria-label="Custom paper count"
+                    placeholder="1-200"
+                    className="w-20 rounded-full border px-3 py-1.5 text-xs font-medium outline-none"
+                    style={{
+                      backgroundColor: "var(--bg-subtle)",
+                      borderColor: "var(--accent)",
+                      color: "var(--text-primary)",
+                    }}
+                  />
+                )}
                 <button
                   type="button"
                   onClick={() => setShowFilters((s) => !s)}
