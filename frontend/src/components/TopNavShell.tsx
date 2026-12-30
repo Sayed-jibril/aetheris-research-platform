@@ -182,12 +182,37 @@ export function TopNavShell({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               onClick={() => setActivePillar("discover")}
-              className="flex items-center gap-2 shrink-0"
+              className="flex items-center gap-2.5 shrink-0 group"
             >
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg text-white" style={{ backgroundColor: "var(--accent)" }}>
-                <Atom className="h-4.5 w-4.5" />
-              </div>
-              <span className="text-base font-semibold tracking-tight">Aetheris</span>
+              <svg
+                viewBox="0 0 64 64"
+                fill="none"
+                aria-hidden="true"
+                className="h-8 w-8 shrink-0 shadow-sm transition-transform duration-200 group-hover:scale-105"
+              >
+                <defs>
+                  <linearGradient id="evideloNavBg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stopColor="#4F46E5" />
+                    <stop offset="55%" stopColor="#6D28D9" />
+                    <stop offset="100%" stopColor="#0891B2" />
+                  </linearGradient>
+                  <linearGradient id="evideloNavAccent" x1="16" y1="18" x2="48" y2="46" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stopColor="#FFFFFF" />
+                    <stop offset="100%" stopColor="#BAE6FD" />
+                  </linearGradient>
+                </defs>
+                <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#evideloNavBg)" />
+                <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.25" stroke="white" strokeOpacity="0.22" strokeWidth="1.5" />
+                <path d="M19 20 C 31 15, 43 22, 46 32 C 43 42, 31 49, 19 44" stroke="#67E8F9" strokeOpacity="0.5" strokeWidth="2" strokeLinecap="round" />
+                <path d="M19 20 H41" stroke="url(#evideloNavAccent)" strokeWidth="4.5" strokeLinecap="round" />
+                <path d="M19 32 H35" stroke="url(#evideloNavAccent)" strokeWidth="4.5" strokeLinecap="round" />
+                <path d="M19 44 H41" stroke="url(#evideloNavAccent)" strokeWidth="4.5" strokeLinecap="round" />
+                <path d="M19 20 V44" stroke="url(#evideloNavAccent)" strokeWidth="4.5" strokeLinecap="round" />
+                <circle cx="44" cy="20" r="3.5" fill="#67E8F9" />
+                <circle cx="46" cy="32" r="3" fill="#FFFFFF" />
+                <circle cx="44" cy="44" r="3.5" fill="#67E8F9" />
+              </svg>
+              <span className="text-base font-bold tracking-tight">Evidelo</span>
             </button>
 
             <span className="text-sm hidden sm:inline" style={{ color: "var(--border-strong)" }}>

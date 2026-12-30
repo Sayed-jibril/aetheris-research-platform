@@ -75,7 +75,7 @@ class StatelessImportPdfUrlRequest(BaseModel):
 async def import_pdf_url_stateless(payload: StatelessImportPdfUrlRequest):
     try:
         async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
-            resp = await client.get(payload.pdf_url, headers={"User-Agent": "AetherisResearchOS/1.0"})
+            resp = await client.get(payload.pdf_url, headers={"User-Agent": "EvideloResearchOS/1.0"})
             if resp.status_code != 200 or b"%PDF" not in resp.content[:1024]:
                 raise HTTPException(status_code=400, detail="Remote URL did not return a valid PDF document.")
             content = resp.content

@@ -287,7 +287,7 @@ async def search_semantic_scholar(client: httpx.AsyncClient, req: PaperSearchReq
         params["minCitationCount"] = req.min_citations
 
     try:
-        headers = {"User-Agent": f"AetherisResearchOS/1.0 (mailto:{settings.polite_email})"}
+        headers = {"User-Agent": f"EvideloResearchOS/1.0 (mailto:{settings.polite_email})"}
         resp = await client.get("https://api.semanticscholar.org/graph/v1/paper/search", params=params, headers=headers)
         if resp.status_code == 429:
             await asyncio.sleep(1.1)
@@ -761,7 +761,7 @@ async def ask_single_paper(payload: PaperAskRequest) -> dict[str, Any]:
     if payload.pdf_url:
         try:
             async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-                resp = await client.get(payload.pdf_url, headers={"User-Agent": "AetherisResearchOS/1.0"})
+                resp = await client.get(payload.pdf_url, headers={"User-Agent": "EvideloResearchOS/1.0"})
                 if resp.status_code == 200 and b"%PDF" in resp.content[:1024]:
                     reader = PdfReader(io.BytesIO(resp.content))
                     q_terms = set(_extract_content_terms(payload.question))

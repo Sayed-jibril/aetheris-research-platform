@@ -9,7 +9,7 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 
 class Settings(BaseSettings):
-    app_name: str = "Aetheris Research Intelligence"
+    app_name: str = "Evidelo Research Intelligence"
     app_version: str = "1.0.0"
     database_url: str = f"sqlite+aiosqlite:///{(DATA_DIR / 'research_platform.db').as_posix()}"
     ollama_base_url: str = "http://localhost:11434"

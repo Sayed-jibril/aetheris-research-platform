@@ -8,7 +8,7 @@ const sourceSerif = Source_Serif_4({ subsets: ["latin"], variable: "--font-serif
 const jetbrainsMono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono" });
 
 export const metadata: Metadata = {
-  title: "Aetheris — Open-Source AI Research Intelligence Platform",
+  title: "Evidelo — Evidence-Grounded AI Research Intelligence Platform",
   description: "Scientific paper discovery, evidence-locked literature reviews, PDF intelligence, statistical data lab, and hypothesis discovery.",
 };
 
