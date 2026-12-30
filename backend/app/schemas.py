@@ -37,7 +37,7 @@ class ProjectOut(BaseModel):
 
 class PaperSearchRequest(BaseModel):
     query: str = Field(..., min_length=1)
-    sources: list[str] = ["openalex", "semanticscholar", "arxiv", "pubmed", "crossref"]
+    sources: list[str] = ["openalex", "semanticscholar", "arxiv", "pubmed", "crossref", "europepmc", "doaj", "openaire", "hal"]
     sort_by: str = "relevance"  # relevance, recent, citations
     year_from: int | None = None
     year_to: int | None = None
@@ -134,7 +134,7 @@ class AssistantQueryRequest(BaseModel):
     project_id: str
     prompt: str = Field(..., min_length=2)
     mode: str = "auto"  # auto, find_papers, literature_review, analyze_data, generate_theories
-    sources: list[str] = ["openalex", "semanticscholar", "arxiv", "pubmed", "crossref"]
+    sources: list[str] = ["openalex", "semanticscholar", "arxiv", "pubmed", "crossref", "europepmc", "doaj", "openaire", "hal"]
     sort_by: str = "relevance"
     year_from: int | None = None
     year_to: int | None = None

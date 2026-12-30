@@ -594,6 +594,319 @@ async def search_crossref(client: httpx.AsyncClient, req: PaperSearchRequest) ->
     return papers
 
 
+async def search_europepmc(client: httpx.AsyncClient, req: PaperSearchRequest, clean_query: str | None = None) -> list[PaperOut]:
+    q = clean_query or req.query
+    if req.year_from or req.year_to:
+        y1 = req.year_from or 1900
+        y2 = req.year_to or 2030
+        q = f"({q}) AND PUB_YEAR:[{y1} TO {y2}]"
+    if req.open_access_only:
+        q = f"({q}) AND OPEN_ACCESS:y"
+    params: dict[str, Any] = {
+        "query": q,
+        "format": "json",
+        "resultType": "core",
+        "pageSize": min(req.limit, 25),
+    }
+    try:
+        resp = await client.get("https://www.ebi.ac.uk/europepmc/webservices/rest/search", params=params)
+        if resp.status_code != 200:
+            return []
+        items = (resp.json().get("resultList") or {}).get("result") or []
+    except Exception:
+        return []
+
+    papers: list[PaperOut] = []
+    for item in items:
+        title = (item.get("title") or "").strip().rstrip(".")
+        if not title:
+            continue
+        doi = _normalize_doi(item.get("doi"))
+        yr = None
+        try:
+            yr = int(item.get("pubYear")) if item.get("pubYear") else None
+        except Exception:
+            yr = None
+        abstract = re.sub(r"<[^>]+>", " ", (item.get("abstractText") or "")).strip()
+        authors = [
+            a.get("fullName", "")
+            for a in ((item.get("authorList") or {}).get("author") or [])[:8]
+            if a.get("fullName")
+        ]
+        venue = ((item.get("journalInfo") or {}).get("journal") or {}).get("title") or ""
+        citations = int(item.get("citedByCount") or 0)
+        if req.min_citations and citations < req.min_citations:
+            continue
+
+        pdf_url = None
+        for ft in (item.get("fullTextUrlList") or {}).get("fullTextUrl") or []:
+            style = (ft.get("documentStyle") or "").lower()
+            avail = (ft.get("availability") or "").lower()
+            if style == "pdf" or "open access" in avail or "free" in avail:
+                pdf_url = ft.get("url")
+                if style == "pdf":
+                    break
+        src = item.get("source") or "MED"
+        eid = item.get("id") or ""
+        url = (f"https://doi.org/{doi}" if doi else f"https://europepmc.org/article/{src}/{eid}")
+        score, explanation = _score_relevance(req.query, title, abstract, citations)
+        papers.append(
+            PaperOut(
+                id=_paper_id_from_fields(doi, None, None, None, title),
+                doi=doi,
+                title=title,
+                authors=authors,
+                year=yr,
+                venue=venue,
+                abstract=abstract,
+                url=url,
+                pdf_url=pdf_url,
+                is_open_access=bool(item.get("isOpenAccess") == "Y" or pdf_url),
+                citation_count=citations,
+                source_provider="europepmc",
+                topics=[],
+                relevance_score=score,
+                match_explanation=explanation,
+            )
+        )
+    return papers
+
+
+async def search_doaj(client: httpx.AsyncClient, req: PaperSearchRequest, clean_query: str | None = None) -> list[PaperOut]:
+    from urllib.parse import quote
+    q = quote((clean_query or req.query)[:200])
+    try:
+        resp = await client.get(
+            f"https://doaj.org/api/search/articles/{q}",
+            params={"pageSize": min(req.limit, 25)},
+        )
+        if resp.status_code != 200:
+            return []
+        items = resp.json().get("results") or []
+    except Exception:
+        return []
+
+    papers: list[PaperOut] = []
+    for row in items:
+        bib = row.get("bibjson") or {}
+        title = (bib.get("title") or "").strip()
+        if not title:
+            continue
+        yr = None
+        try:
+            yr = int(bib.get("year")) if bib.get("year") else None
+        except Exception:
+            yr = None
+        if req.year_from and yr and yr < req.year_from:
+            continue
+        if req.year_to and yr and yr > req.year_to:
+            continue
+        doi = None
+        for ident in bib.get("identifier") or []:
+            if ident.get("type") == "doi":
+                doi = _normalize_doi(ident.get("id"))
+                break
+        authors = [a.get("name", "") for a in (bib.get("author") or [])[:8] if a.get("name")]
+        abstract = (bib.get("abstract") or "").strip()
+        venue = ((bib.get("journal") or {}).get("title") or "").strip()
+        fulltext_url = None
+        for lnk in bib.get("link") or []:
+            if lnk.get("url"):
+                fulltext_url = lnk.get("url")
+                if lnk.get("type") == "fulltext":
+                    break
+        url = fulltext_url or (f"https://doi.org/{doi}" if doi else "")
+        score, explanation = _score_relevance(req.query, title, abstract, 0)
+        papers.append(
+            PaperOut(
+                id=_paper_id_from_fields(doi, None, None, None, title),
+                doi=doi,
+                title=title,
+                authors=authors,
+                year=yr,
+                venue=venue,
+                abstract=abstract,
+                url=url,
+                pdf_url=fulltext_url if (fulltext_url and ".pdf" in fulltext_url.lower()) else None,
+                is_open_access=True,
+                citation_count=0,
+                source_provider="doaj",
+                topics=[str(k) for k in (bib.get("keywords") or [])[:3]],
+                relevance_score=score,
+                match_explanation=explanation,
+            )
+        )
+    return papers
+
+
+def _oaf_texts(val: Any) -> list[str]:
+    if isinstance(val, str):
+        return [val.strip()] if val.strip() else []
+    if isinstance(val, dict):
+        t = val.get("$")
+        return [str(t).strip()] if t else []
+    if isinstance(val, list):
+        out: list[str] = []
+        for item in val:
+            out.extend(_oaf_texts(item))
+        return out
+    return []
+
+
+async def search_openaire(client: httpx.AsyncClient, req: PaperSearchRequest, clean_query: str | None = None) -> list[PaperOut]:
+    params: dict[str, Any] = {
+        "keywords": clean_query or req.query,
+        "format": "json",
+        "size": min(req.limit, 25),
+    }
+    if req.year_from:
+        params["fromDateAccepted"] = f"{req.year_from}-01-01"
+    if req.year_to:
+        params["toDateAccepted"] = f"{req.year_to}-12-31"
+    if req.open_access_only:
+        params["OA"] = "true"
+    try:
+        resp = await client.get("https://api.openaire.eu/search/publications", params=params)
+        if resp.status_code != 200:
+            return []
+        raw_results = ((resp.json().get("response") or {}).get("results") or {}).get("result") or []
+        if isinstance(raw_results, dict):
+            raw_results = [raw_results]
+    except Exception:
+        return []
+
+    papers: list[PaperOut] = []
+    for entry in raw_results:
+        res = (((entry.get("metadata") or {}).get("oaf:entity") or {}).get("oaf:result")) or {}
+        titles = _oaf_texts(res.get("title"))
+        title = titles[0] if titles else ""
+        if not title:
+            continue
+        authors = _oaf_texts(res.get("creator"))[:8]
+        descs = _oaf_texts(res.get("description"))
+        abstract = descs[0] if descs else ""
+        dates = _oaf_texts(res.get("dateofacceptance"))
+        yr = None
+        if dates:
+            m = re.search(r"\b(19|20)\d{2}\b", dates[0])
+            yr = int(m.group(0)) if m else None
+        venues = _oaf_texts(res.get("source")) or _oaf_texts(res.get("publisher"))
+        venue = venues[0] if venues else ""
+        access = ((res.get("bestaccessright") or {}).get("@classid") or "").upper()
+        is_oa = access == "OPEN"
+
+        doi = None
+        for oid in _oaf_texts(res.get("originalId")):
+            if oid.startswith("10."):
+                doi = _normalize_doi(oid)
+                break
+        web_url = ""
+        pdf_url = None
+        instances = (res.get("children") or {}).get("instance") or []
+        if isinstance(instances, dict):
+            instances = [instances]
+        for inst in instances:
+            if not isinstance(inst, dict):
+                continue
+            wrs = inst.get("webresource") or []
+            if isinstance(wrs, dict):
+                wrs = [wrs]
+            for wr in wrs:
+                u = (wr.get("url") or {}).get("$") if isinstance(wr, dict) else None
+                if u:
+                    if not web_url:
+                        web_url = u
+                    if ".pdf" in u.lower() and not pdf_url:
+                        pdf_url = u
+                    if not doi and "doi.org/10." in u.lower():
+                        doi = _normalize_doi(u)
+        url = web_url or (f"https://doi.org/{doi}" if doi else "")
+        score, explanation = _score_relevance(req.query, title, abstract, 0)
+        papers.append(
+            PaperOut(
+                id=_paper_id_from_fields(doi, None, None, None, title),
+                doi=doi,
+                title=title,
+                authors=authors,
+                year=yr,
+                venue=venue,
+                abstract=abstract,
+                url=url,
+                pdf_url=pdf_url,
+                is_open_access=is_oa or bool(pdf_url),
+                citation_count=0,
+                source_provider="openaire",
+                topics=[],
+                relevance_score=score,
+                match_explanation=explanation,
+            )
+        )
+    return papers
+
+
+async def search_hal(client: httpx.AsyncClient, req: PaperSearchRequest, clean_query: str | None = None) -> list[PaperOut]:
+    params: dict[str, Any] = {
+        "q": clean_query or req.query,
+        "wt": "json",
+        "rows": min(req.limit, 25),
+        "fl": "docid,title_s,abstract_s,authFullName_s,uri_s,fileMain_s,producedDateY_i,doiId_s,journalTitle_s",
+    }
+    fq_parts: list[str] = []
+    if req.year_from or req.year_to:
+        y1 = req.year_from or "*"
+        y2 = req.year_to or "*"
+        fq_parts.append(f"producedDateY_i:[{y1} TO {y2}]")
+    if req.open_access_only:
+        fq_parts.append("submitType_s:file")
+    if fq_parts:
+        params["fq"] = fq_parts
+
+    try:
+        resp = await client.get("https://api.archives-ouvertes.fr/search/", params=params)
+        if resp.status_code != 200:
+            return []
+        docs = (resp.json().get("response") or {}).get("docs") or []
+    except Exception:
+        return []
+
+    papers: list[PaperOut] = []
+    for doc in docs:
+        titles = doc.get("title_s") or []
+        title = (titles[0] if isinstance(titles, list) and titles else str(titles or "")).strip()
+        if not title:
+            continue
+        abs_list = doc.get("abstract_s") or []
+        abstract = (abs_list[0] if isinstance(abs_list, list) and abs_list else str(abs_list or "")).strip()
+        authors = [str(a) for a in (doc.get("authFullName_s") or [])[:8]]
+        yr = doc.get("producedDateY_i")
+        doi = _normalize_doi(doc.get("doiId_s"))
+        venue = (doc.get("journalTitle_s") or "HAL Open Archive").strip()
+        uri = (doc.get("uri_s") or "").strip()
+        pdf_url = (doc.get("fileMain_s") or "").strip() or None
+        url = uri or (f"https://doi.org/{doi}" if doi else "")
+        score, explanation = _score_relevance(req.query, title, abstract, 0)
+        papers.append(
+            PaperOut(
+                id=_paper_id_from_fields(doi, None, None, None, title),
+                doi=doi,
+                title=title,
+                authors=authors,
+                year=int(yr) if yr else None,
+                venue=venue,
+                abstract=abstract,
+                url=url,
+                pdf_url=pdf_url,
+                is_open_access=bool(pdf_url or uri),
+                citation_count=0,
+                source_provider="hal",
+                topics=[],
+                relevance_score=score,
+                match_explanation=explanation,
+            )
+        )
+    return papers
+
+
 async def federated_search(req: PaperSearchRequest) -> list[PaperOut]:
     # Stage 1: LLM Query Decomposition into clean scholarly keywords & strict Boolean terms
     plan = await _rewrite_query_with_llm(req.query)
@@ -616,6 +929,14 @@ async def federated_search(req: PaperSearchRequest) -> list[PaperOut]:
             tasks.append(search_pubmed(client, wide_req, clean_q))
         if "crossref" in req.sources:
             tasks.append(search_crossref(client, wide_req))
+        if "europepmc" in req.sources:
+            tasks.append(search_europepmc(client, wide_req, clean_q))
+        if "doaj" in req.sources:
+            tasks.append(search_doaj(client, wide_req, clean_q))
+        if "openaire" in req.sources:
+            tasks.append(search_openaire(client, wide_req, clean_q))
+        if "hal" in req.sources:
+            tasks.append(search_hal(client, wide_req, clean_q))
 
         batches = await asyncio.gather(*tasks, return_exceptions=True)
 

@@ -299,7 +299,7 @@ async def generate_review_stateless(payload: StatelessReviewRequest):
     steps: list[dict[str, str]] = []
 
     target_limit = 10 if payload.mode == "fast" else (max(payload.max_papers, 60) if payload.mode == "deep" else max(payload.max_papers, 25))
-    sources = ["openalex", "semanticscholar", "arxiv", "pubmed", "crossref"]
+    sources = ["openalex", "semanticscholar", "arxiv", "pubmed", "crossref", "europepmc", "doaj", "openaire", "hal"]
     found_papers = await federated_search(PaperSearchRequest(query=payload.query, sources=sources, limit=target_limit))
     steps.append({"step": "Federated Scholarly Retrieval", "detail": f"[{payload.mode.upper()}] Retrieved and deduplicated {len(found_papers)} papers across {len(sources)} scholarly databases."})
 

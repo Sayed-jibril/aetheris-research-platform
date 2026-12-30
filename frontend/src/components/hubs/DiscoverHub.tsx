@@ -79,6 +79,10 @@ export function DiscoverHub() {
     "arxiv",
     "pubmed",
     "crossref",
+    "europepmc",
+    "doaj",
+    "openaire",
+    "hal",
   ]);
 
   const [loading, setLoading] = useState(false);
@@ -295,7 +299,7 @@ export function DiscoverHub() {
     "Education & Learning",
   ];
 
-  const hasActiveFilters = openAccessOnly || globalSouthOnly || Boolean(yearFrom) || Boolean(yearTo) || Boolean(minCitations) || selectedSources.length < 5;
+  const hasActiveFilters = openAccessOnly || globalSouthOnly || Boolean(yearFrom) || Boolean(yearTo) || Boolean(minCitations) || selectedSources.length < 9;
 
   return (
     <div className="space-y-8">
@@ -442,6 +446,10 @@ export function DiscoverHub() {
                   { id: "arxiv", label: "arXiv" },
                   { id: "pubmed", label: "PubMed" },
                   { id: "crossref", label: "Crossref" },
+                  { id: "europepmc", label: "Europe PMC" },
+                  { id: "doaj", label: "DOAJ" },
+                  { id: "openaire", label: "OpenAIRE" },
+                  { id: "hal", label: "HAL" },
                 ].map((db) => {
                   const active = selectedSources.includes(db.id);
                   return (
@@ -724,7 +732,7 @@ export function DiscoverHub() {
                     </p>
                     <button
                       onClick={() => {
-                        const all = ["openalex", "semanticscholar", "arxiv", "pubmed", "crossref"];
+                        const all = ["openalex", "semanticscholar", "arxiv", "pubmed", "crossref", "europepmc", "doaj", "openaire", "hal"];
                         setSelectedSources(all);
                         setOpenAccessOnly(false);
                         setGlobalSouthOnly(false);
