@@ -836,7 +836,7 @@ export function PdfAnalysisView() {
           </div>
 
           {matrix && (
-            <div className="overflow-x-auto rounded-xl border" style={{ borderColor: "var(--border-subtle)" }}>
+            <div className="w-full min-w-0 overflow-x-auto rounded-xl border" style={{ borderColor: "var(--border-subtle)" }}>
               <table className="w-full border-collapse text-xs">
                 <thead>
                   <tr className="border-b" style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-subtle)" }}>

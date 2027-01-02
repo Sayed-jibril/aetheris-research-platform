@@ -186,7 +186,7 @@ export function ResearchLibraryView() {
                   {item.paper.authors.length > 0
                     ? `${item.paper.authors.slice(0, 4).join(", ")}${item.paper.authors.length > 4 ? ", et al." : ""}`
                     : "Unknown author"}{" "}
-                  · {item.paper.citation_count} citations
+                  · {item.paper.citation_count} {item.paper.citation_count === 1 ? "citation" : "citations"}
                 </div>
               </div>
 

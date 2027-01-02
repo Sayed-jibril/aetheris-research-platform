@@ -90,8 +90,11 @@ export function TheorizerView() {
           <button
             type="submit"
             disabled={generating || !topicFocus.trim()}
-            className="flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
-            style={{ backgroundColor: "var(--accent)" }}
+            className="flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed"
+            style={{
+              backgroundColor: generating || !topicFocus.trim() ? "var(--bg-subtle)" : "var(--accent)",
+              color: generating || !topicFocus.trim() ? "var(--text-muted)" : "#ffffff",
+            }}
           >
             {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
             {generating ? "Synthesizing..." : "Generate Candidate Theories"}

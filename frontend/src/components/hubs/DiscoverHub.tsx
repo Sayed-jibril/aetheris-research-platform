@@ -202,14 +202,15 @@ export function DiscoverHub() {
     }
   }, [sidebarOpen]);
 
-  // Scroll Paper Inspector into view on mobile (<768px) when opened from down the feed
+  // Scroll Paper Inspector into view on mobile (<768px) with sticky header clearance
   useEffect(() => {
     if (selectedPaper && typeof window !== "undefined" && window.innerWidth < 768) {
       setTimeout(() => {
         const el = paperInspectorRef.current;
         if (!el) return;
         const rect = el.getBoundingClientRect();
-        window.scrollTo({ top: Math.max(0, rect.top + window.scrollY - 84), behavior: "smooth" });
+        const headerOffset = window.innerWidth < 640 ? 148 : 112;
+        window.scrollTo({ top: Math.max(0, rect.top + window.scrollY - headerOffset), behavior: "smooth" });
       }, 80);
     }
   }, [selectedPaper?.id]);
@@ -1180,25 +1181,6 @@ export function DiscoverHub() {
                               {importingToReader ? "Importing PDF..." : "Open in Full PDF Reader (Analyze)"}
                             </button>
                           )}
-                          <form onSubmit={handleAskPaper} className="space-y-2">
-                            <textarea
-                              rows={3}
-                              value={paperQuestion}
-                              onChange={(e) => setPaperQuestion(e.target.value)}
-                              placeholder="Ask about this paper's methods, findings, datasets, or limitations..."
-                              className="w-full rounded-xl border p-2.5 text-xs outline-none resize-none"
-                              style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-subtle)" }}
-                            />
-                            <button
-                              type="submit"
-                              disabled={askingPaper || !paperQuestion.trim()}
-                              className="w-full flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold text-white disabled:opacity-50"
-                              style={{ backgroundColor: "var(--accent)" }}
-                            >
-                              {askingPaper ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MessageSquareText className="h-3.5 w-3.5" />}
-                              {askingPaper ? "Reading paper..." : "Ask This Paper"}
-                            </button>
-                          </form>
                           {paperQaHistory.map((turn, idx) => (
                             <div key={idx} className="rounded-xl p-3.5 space-y-2 border" style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-subtle)" }}>
                               <div className="text-xs font-semibold">{turn.question}</div>
@@ -1209,6 +1191,28 @@ export function DiscoverHub() {
                             </div>
                           ))}
                           <div ref={paperQaEndRef} />
+                          <form onSubmit={handleAskPaper} className="sticky bottom-0 pt-2 pb-1 space-y-2 border-t" style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}>
+                            <textarea
+                              rows={2}
+                              value={paperQuestion}
+                              onChange={(e) => setPaperQuestion(e.target.value)}
+                              placeholder="Ask about this paper's methods, findings, datasets, or limitations..."
+                              className="w-full rounded-xl border p-2.5 text-xs outline-none resize-none"
+                              style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-subtle)" }}
+                            />
+                            <button
+                              type="submit"
+                              disabled={askingPaper || !paperQuestion.trim()}
+                              className="w-full flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed"
+                              style={{
+                                backgroundColor: askingPaper || !paperQuestion.trim() ? "var(--bg-subtle)" : "var(--accent)",
+                                color: askingPaper || !paperQuestion.trim() ? "var(--text-muted)" : "#ffffff",
+                              }}
+                            >
+                              {askingPaper ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MessageSquareText className="h-3.5 w-3.5" />}
+                              {askingPaper ? "Reading paper..." : "Ask This Paper"}
+                            </button>
+                          </form>
                         </div>
                       ) : loadingRelated ? (
                         <div className="flex justify-center py-10">

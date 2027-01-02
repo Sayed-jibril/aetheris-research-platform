@@ -171,7 +171,7 @@ export function ChatSidebar() {
   return (
     <aside
       aria-label="Research Chat Sidebar"
-      className="w-full md:w-64 xl:w-72 shrink-0 border-b md:border-b-0 md:border-r flex flex-col max-h-[55vh] md:max-h-none md:h-[calc(100vh-4rem)] md:sticky md:top-16"
+      className="w-full md:w-64 xl:w-72 shrink-0 border-b md:border-b-0 md:border-r flex flex-col max-h-[55vh] md:max-h-none md:h-[calc(100vh-6.25rem)] lg:h-[calc(100vh-4rem)] md:sticky md:top-[98px] lg:top-16"
       style={{
         backgroundColor: "var(--bg-surface)",
         borderColor: "var(--border-subtle)",

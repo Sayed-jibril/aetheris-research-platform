@@ -100,20 +100,20 @@ export function CitationMappingView({
         .buildCitationGraph(searchPapers)
         .then((g) => {
           setGraph(g);
-          setSelectedId(null);
+          setSelectedId((prev) => (prev && g.nodes.some((n) => n.id === prev) ? prev : null));
         })
         .finally(() => setLoading(false));
-    } else if (activeProject) {
+    } else if (activeProject?.id) {
       setLoading(true);
       api
         .getCitationGraph(activeProject.id)
         .then((g) => {
           setGraph(g);
-          setSelectedId(null);
+          setSelectedId((prev) => (prev && g.nodes.some((n) => n.id === prev) ? prev : null));
         })
         .finally(() => setLoading(false));
     }
-  }, [activeProject, searchPapers, sourceMode]);
+  }, [activeProject?.id, searchPapers, sourceMode]);
 
   const { minYear, maxYear, maxLogCites, sortedUniqueYears } = useMemo(() => {
     const yrs = graph.nodes.map((n) => n.year || 2024);
