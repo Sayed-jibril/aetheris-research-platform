@@ -14,6 +14,7 @@ import {
   ListChecks,
   Loader2,
   Microscope,
+  PenTool,
   ShieldCheck,
   Sparkles,
   Table2,
@@ -28,7 +29,7 @@ import { useWorkspace } from "@/context/WorkspaceContext";
 import type { CitationItem, LiteratureReview } from "@/lib/types";
 
 export function SynthesizeHub() {
-  const { activeProject, refreshProjects, ensureWorkspaceForQuery, notify, queuedReviewQuery, setQueuedReviewQuery } = useWorkspace();
+  const { activeProject, refreshProjects, ensureWorkspaceForQuery, notify, queuedReviewQuery, setQueuedReviewQuery, setActivePillar, setQueuedLibraryTab } = useWorkspace();
   const [subTab, setSubTab] = useState<"review" | "screening" | "theories">("review");
 
   const [query, setQuery] = useState("");
@@ -202,7 +203,13 @@ export function SynthesizeHub() {
 
             {reviews.length > 1 && (
               <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                {reviews.map((rev) => (
+                {Array.from(
+                  reviews.reduce((map, rev) => {
+                    const key = rev.query.trim().toLowerCase();
+                    if (!map.has(key)) map.set(key, rev);
+                    return map;
+                  }, new Map<string, LiteratureReview>()).values()
+                ).map((rev) => (
                   <button
                     key={rev.id}
                     onClick={() => setActiveReview(rev)}
@@ -276,6 +283,29 @@ export function SynthesizeHub() {
                       style={{ borderColor: "var(--border-subtle)" }}
                     >
                       <Download className="h-3.5 w-3.5" /> Export Markdown
+                    </button>
+                    <button
+                      onClick={async () => {
+                        if (!activeProject || !activeReview) return;
+                        const snippet = [
+                          `## Literature Review: ${activeReview.query}`,
+                          activeReview.report.executive_summary || "",
+                          activeReview.report.thematic_review || "",
+                          activeReview.report.research_gaps ? `### Research Gaps\n${activeReview.report.research_gaps}` : "",
+                        ]
+                          .filter(Boolean)
+                          .join("\n\n");
+                        const nextDraft = `${(activeProject.draft_markdown || "").trim()}\n\n${snippet}\n`.trim();
+                        await api.updateProject(activeProject.id, { draft_markdown: nextDraft });
+                        await refreshProjects();
+                        notify("Added Literature Review to Manuscript", "success");
+                        setQueuedLibraryTab("write");
+                        setActivePillar("library");
+                      }}
+                      className="flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium"
+                      style={{ borderColor: "var(--border-subtle)", color: "var(--accent-text)" }}
+                    >
+                      <PenTool className="h-3.5 w-3.5" /> Send to Manuscript
                     </button>
                   </div>
                 </div>

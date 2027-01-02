@@ -114,6 +114,7 @@ export function AnalyzeHub() {
   const [showCodeId, setShowCodeId] = useState<string | null>(null);
 
   const [context, setContext] = useState("");
+  const [targetColumn, setTargetColumn] = useState<string>("");
   const [discovering, setDiscovering] = useState(false);
   const [discoveryReport, setDiscoveryReport] = useState<AutoDiscoveryReport | null>(null);
   const [selectedExp, setSelectedExp] = useState<AutoDiscoveryExperiment | null>(null);
@@ -224,7 +225,7 @@ export function AnalyzeHub() {
     if (!selected) return;
     setDiscovering(true);
     try {
-      const res = await api.runAutoDiscovery(selected.id, context);
+      const res = await api.runAutoDiscovery(selected.id, context, targetColumn || null);
       setDiscoveryReport(res);
       if (res.experiments[0]) setSelectedExp(res.experiments[0]);
       notify(`Checked ${res.total_tests_run} patterns across your dataset`, "success");
@@ -347,7 +348,7 @@ export function AnalyzeHub() {
               <BarChart3 className="h-8 w-8 mx-auto" style={{ color: "var(--accent-text)" }} />
               <div className="text-sm font-semibold">Upload a spreadsheet to start analyzing</div>
               <p className="text-xs max-w-md mx-auto" style={{ color: "var(--text-muted)" }}>
-                Ask questions in plain English, generate charts automatically, or let Aetheris scan your data for statistically supported patterns.
+                Ask questions in plain English, generate charts automatically, or let Evidelo scan your data for statistically supported patterns.
               </p>
               <button
                 onClick={handleLoadSample}
@@ -600,6 +601,18 @@ export function AnalyzeHub() {
                         placeholder="Describe what you want to discover..."
                         className="flex-1 min-w-[220px] rounded-xl border px-3.5 py-2 text-xs outline-none"
                         style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-subtle)" }}
+                      />
+                      <CustomSelect
+                        value={targetColumn}
+                        onChange={setTargetColumn}
+                        ariaLabel="Target column"
+                        options={[
+                          { value: "", label: "All Columns" },
+                          ...(selected.profile?.columns || []).map((c) => ({
+                            value: c.name,
+                            label: `Target: ${c.name}`,
+                          })),
+                        ]}
                       />
                       <button
                         type="submit"

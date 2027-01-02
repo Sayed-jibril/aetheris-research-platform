@@ -69,7 +69,16 @@ export function LibraryWriteHub() {
     if (/(university|institute|organization|foundation|world health|committee|consortium|ministry|department)/i.test(trimmed)) {
       return trimmed;
     }
-    return trimmed.split(/\s+/).pop() || "Anon";
+    if (trimmed.includes(",")) {
+      return trimmed.split(",")[0].trim() || "Anon";
+    }
+    const parts = trimmed.split(/\s+/);
+    const last = parts[parts.length - 1] || "";
+    // PubMed / EuropePMC format: "Akyuz E" or "Saleh AA" -> surname is first token
+    if (parts.length >= 2 && /^[A-Z]{1,3}$/.test(last)) {
+      return parts[0];
+    }
+    return last || "Anon";
   };
 
   const insertCitation = (item: LibraryItem) => {

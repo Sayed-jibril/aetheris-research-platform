@@ -616,9 +616,11 @@ async def search_europepmc(client: httpx.AsyncClient, req: PaperSearchRequest, c
     except Exception:
         return []
 
+    import html as _html
     papers: list[PaperOut] = []
     for item in items:
-        title = (item.get("title") or "").strip().rstrip(".")
+        raw_title = _html.unescape(item.get("title") or "")
+        title = re.sub(r"<[^>]+>", "", raw_title).strip().rstrip(".")
         if not title:
             continue
         doi = _normalize_doi(item.get("doi"))
