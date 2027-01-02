@@ -93,12 +93,22 @@ function SimpleSvgChart({ chart }: { chart: ChartSpec }) {
 
 export function AnalyzeHub() {
   const { activeProject, refreshProjects, notify, queuedAnalyzeTab, setQueuedAnalyzeTab } = useWorkspace();
-  const [subTab, setSubTab] = useState<"pdfs" | "data">("data");
+  const [subTab, setSubTabState] = useState<"pdfs" | "data">("data");
+
+  const setSubTab = (tab: "pdfs" | "data") => {
+    setSubTabState(tab);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("evidelo_analyze_subtab", tab);
+    }
+  };
 
   useEffect(() => {
     if (queuedAnalyzeTab) {
       setSubTab(queuedAnalyzeTab);
       setQueuedAnalyzeTab(null);
+    } else if (typeof window !== "undefined") {
+      const saved = localStorage.getItem("evidelo_analyze_subtab");
+      if (saved === "pdfs" || saved === "data") setSubTabState(saved);
     }
   }, [queuedAnalyzeTab, setQueuedAnalyzeTab]);
 
@@ -291,7 +301,7 @@ export function AnalyzeHub() {
             className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4"
             style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}
           >
-            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="flex items-center gap-2.5 min-w-[220px] flex-1">
               <Database className="h-4 w-4 shrink-0" style={{ color: "var(--accent-text)" }} />
               {datasets.length > 0 ? (
                 <CustomSelect
@@ -400,7 +410,7 @@ export function AnalyzeHub() {
                     <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
                       Showing {Math.min(8, selected.profile.preview.length)} of {selected.row_count} rows
                     </div>
-                    <div className="overflow-x-auto max-h-60">
+                    <div className="overflow-x-auto max-h-72">
                     <table className="w-full border-collapse text-xs">
                       <thead>
                         <tr className="border-b" style={{ borderColor: "var(--border-subtle)" }}>

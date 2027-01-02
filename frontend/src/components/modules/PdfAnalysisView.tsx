@@ -52,7 +52,7 @@ const STARTER_QUESTIONS = [
 ];
 
 export function PdfAnalysisView() {
-  const { activeProject, setActivePillar, setQueuedLibraryTab, refreshProjects, notify } = useWorkspace();
+  const { activePillar, activeProject, setActivePillar, setQueuedLibraryTab, refreshProjects, notify } = useWorkspace();
   const [docs, setDocs] = useState<ResearchDocument[]>([]);
   const [libraryOAPapers, setLibraryOAPapers] = useState<LibraryItem[]>([]);
   const [selectedDoc, setSelectedDoc] = useState<ResearchDocument | null>(null);
@@ -548,10 +548,10 @@ export function PdfAnalysisView() {
 
                     {readerMode === "visual" ? (
                       <div className="relative bg-white dark:bg-zinc-900">
-                        {pdfFileUrl ? (
+                        {activePillar === "analyze" && pdfFileUrl ? (
                           <iframe
                             key={`${selectedDoc.id}-${viewerPage}`}
-                            src={pdfFileUrl}
+                            src={`${pdfFileUrl.split("#")[0]}#navpanes=0&view=FitH&page=${viewerPage}`}
                             className="w-full h-[580px] border-0 bg-white"
                             title={`PDF Viewer for ${selectedDoc.title}`}
                           />

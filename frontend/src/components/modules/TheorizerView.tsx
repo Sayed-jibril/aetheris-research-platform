@@ -113,8 +113,8 @@ export function TheorizerView() {
                   <div className="space-y-1 flex-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       {s?.gap_type && (
-                        <span className="rounded-full px-2.5 py-0.5 text-[10px] font-semibold" style={{ backgroundColor: "var(--accent-soft)", color: "var(--accent-text)" }}>
-                          {s.gap_type}
+                        <span className="rounded-full px-2.5 py-0.5 text-[10px] font-semibold capitalize" style={{ backgroundColor: "var(--accent-soft)", color: "var(--accent-text)" }}>
+                          {s.gap_type.replace(/_/g, " ")}
                         </span>
                       )}
                       <span className="rounded-full px-2.5 py-0.5 text-[10px] font-semibold" style={{ backgroundColor: "var(--amber-soft)", color: "var(--amber)" }}>

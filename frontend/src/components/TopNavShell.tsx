@@ -70,6 +70,10 @@ export function TopNavShell({ children }: { children: React.ReactNode }) {
     toggleTheme,
     notify,
     toasts,
+    chats,
+    activeChatId,
+    startNewChat,
+    refreshChats,
     sidebarOpen,
     setSidebarOpen,
   } = useWorkspace();
@@ -167,9 +171,13 @@ export function TopNavShell({ children }: { children: React.ReactNode }) {
       notify("Keep at least one active workspace", "info");
       return;
     }
+    const activeChat = chats.find((c) => c.id === activeChatId);
     await api.deleteProject(id);
     setConfirmDeleteId(null);
-    await refreshProjects();
+    if (activeChat?.project_id === id || activeProject?.id === id) {
+      startNewChat(null);
+    }
+    await Promise.all([refreshProjects(), refreshChats()]);
     notify("Project deleted", "info");
   };
 

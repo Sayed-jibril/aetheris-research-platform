@@ -127,6 +127,13 @@ export function DiscoverHub() {
   const [paperQuestion, setPaperQuestion] = useState("");
   const [askingPaper, setAskingPaper] = useState(false);
   const [paperQaHistory, setPaperQaHistory] = useState<{ question: string; answer: string; source_used: string }[]>([]);
+  const paperQaEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (paperQaHistory.length > 0) {
+      paperQaEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [paperQaHistory.length]);
 
   // Citation Style Modal
   const [citeModalPaper, setCiteModalPaper] = useState<Paper | null>(null);
@@ -575,8 +582,11 @@ export function DiscoverHub() {
                 <button
                   type="submit"
                   disabled={loading || !query.trim() || selectedSources.length === 0}
-                  className="flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-45 disabled:cursor-not-allowed"
-                  style={{ backgroundColor: "var(--accent)" }}
+                  className="flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed"
+                  style={{
+                    backgroundColor: loading || !query.trim() || selectedSources.length === 0 ? "var(--bg-subtle)" : "var(--accent)",
+                    color: loading || !query.trim() || selectedSources.length === 0 ? "var(--text-muted)" : "#ffffff",
+                  }}
                 >
                   {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowRight className="h-3.5 w-3.5" />}
                   {loading ? "Searching..." : intent === "review" ? "Draft Review" : "Search"}
@@ -896,7 +906,7 @@ export function DiscoverHub() {
                   {displayedPapers.map((p) => (
                     <div
                       key={p.id}
-                      className="rounded-xl border p-5 transition-colors"
+                      className="rounded-xl border p-5 transition-colors break-words overflow-hidden"
                       style={{
                         backgroundColor: "var(--bg-surface)",
                         borderColor: selectedPaper?.id === p.id ? "var(--accent)" : "var(--border-subtle)",
@@ -926,32 +936,35 @@ export function DiscoverHub() {
                           <button
                             type="button"
                             onClick={() => openPaperDrawer(p, "details")}
-                            className="font-serif-academic text-left text-base font-semibold leading-snug hover:underline"
+                            className="font-serif-academic text-left text-base font-semibold leading-snug hover:underline [overflow-wrap:anywhere]"
                           >
                             {p.title}
                           </button>
 
-                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
-                            {p.authors.slice(0, 4).map((author, aIdx) => (
-                              <React.Fragment key={`${author}-${aIdx}`}>
+                          <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
+                            {p.authors.slice(0, 4).map((author, aIdx) => {
+                              const hasMore = aIdx < Math.min(p.authors.length, 4) - 1 || p.authors.length > 4;
+                              return (
                                 <button
+                                  key={`${author}-${aIdx}`}
                                   type="button"
                                   onClick={() => runSearch(author, "papers")}
                                   className="hover:underline text-left"
                                   title={`Search papers by ${author}`}
                                 >
-                                  {author}
+                                  {author}{hasMore ? "," : ""}
                                 </button>
-                                {aIdx < Math.min(p.authors.length, 4) - 1 && <span>,</span>}
-                              </React.Fragment>
-                            ))}
-                            {p.authors.length > 4 && <span>, et al.</span>}
+                              );
+                            })}
+                            {p.authors.length > 4 && <span>et al.</span>}
                             {p.authors.length === 0 && <span>Unknown author</span>}
                           </div>
                         </div>
 
                         <div className="text-right shrink-0 text-xs">
-                          <div className="font-semibold tabular-nums">{p.citation_count.toLocaleString()} citations</div>
+                          <div className="font-semibold tabular-nums">
+                            {p.citation_count.toLocaleString()} {p.citation_count === 1 ? "citation" : "citations"}
+                          </div>
                           {p.influential_citation_count > 0 && (
                             <div className="flex items-center justify-end gap-1 text-[11px]" style={{ color: "var(--amber)" }}>
                               <Flame className="h-3 w-3" /> {p.influential_citation_count} key
@@ -1195,6 +1208,7 @@ export function DiscoverHub() {
                               <MarkdownText content={turn.answer} className="text-xs" />
                             </div>
                           ))}
+                          <div ref={paperQaEndRef} />
                         </div>
                       ) : loadingRelated ? (
                         <div className="flex justify-center py-10">

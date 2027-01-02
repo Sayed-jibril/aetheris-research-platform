@@ -424,7 +424,7 @@ async def generate_review_stateless(payload: StatelessReviewRequest):
             ),
             "research_gaps": f"1. **Cross-study comparability on {payload.query}:** Studies across {venues_str} vary in benchmarks, evaluation metrics, and reporting standards.\n2. **Full-text evidence depth:** Parameter- and protocol-level synthesis benefits from inspecting full-text PDFs in the Analyze tab.",
             "limitations": f"This {payload.mode} synthesis is grounded in {len(with_abs)} retrieved abstracts and {no_abs_count} metadata {record_word}; full-text PDF analysis is recommended for granular table or figure extraction.",
-            "future_directions": f"1. Conduct empirical validation addressing **{payload.query}** with standardized evaluation benchmarks.\n2. Combine multi-paper evidence extraction in **Analyze** with hypothesis generation in **Theorizer**.",
+            "future_directions": f"1. Conduct empirical validation addressing **{payload.query}** with standardized evaluation benchmarks.\n2. Combine multi-paper evidence extraction in **Analyze** with hypothesis generation in **Hypotheses & Gaps**.",
         }
 
     # Build structured extraction matrix matching ReviewMatrixRow schema

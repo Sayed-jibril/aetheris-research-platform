@@ -327,8 +327,10 @@ export function CitationMappingView({
       const priorIds = new Set(prior.map((p) => p.id));
       recent = sortedByYear.filter((n) => !priorIds.has(n.id));
     }
+    const citedPrior = prior.filter((n) => n.citations > 0);
+    const finalPrior = citedPrior.length > 0 ? citedPrior : prior;
     return {
-      priorWorksClean: prior.sort((a, b) => b.citations - a.citations).slice(0, 8),
+      priorWorksClean: finalPrior.sort((a, b) => b.citations - a.citations).slice(0, 8),
       recentWorksClean: recent.sort((a, b) => (b.year || 0) - (a.year || 0) || b.citations - a.citations).slice(0, 8),
       splitCutoffYear: cutoff,
     };
@@ -348,7 +350,7 @@ export function CitationMappingView({
             {item.title}
           </button>
           <span className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-mono-code font-medium" style={{ backgroundColor: "var(--bg-subtle)", color: "var(--text-secondary)" }}>
-            {item.citations.toLocaleString()} cites
+            {item.citations.toLocaleString()} {item.citations === 1 ? "cite" : "cites"}
           </span>
         </div>
         <div className="text-xs" style={{ color: "var(--text-muted)" }}>

@@ -40,7 +40,18 @@ def _compute_graph(raw_papers: list[dict[str, Any]]) -> dict[str, Any]:
         abstract = str(p.get("abstract") or p.get("tldr") or "")
         year = p.get("year") or 2024
         citations = int(p.get("citation_count") or p.get("citations") or 0)
-        first_last = authors[0].split()[-1] if authors else "Anon"
+        first_last = "Anon"
+        if authors:
+            raw_a = re.sub(r",?\s*et\s+al\.?", "", str(authors[0]), flags=re.IGNORECASE).strip()
+            if raw_a and raw_a.lower() not in ("unknown author", "unknown"):
+                if "," in raw_a:
+                    first_last = raw_a.split(",")[0].strip() or "Anon"
+                else:
+                    parts = raw_a.split()
+                    if len(parts) >= 2 and re.fullmatch(r"[A-Z]{1,3}", parts[-1]):
+                        first_last = parts[0]
+                    else:
+                        first_last = parts[-1]
 
         nodes.append({
             "id": pid,
@@ -94,7 +105,7 @@ def _compute_graph(raw_papers: list[dict[str, Any]]) -> dict[str, Any]:
 
     # Prior (foundational, high-citation older) & Recent (2024+) works
     sorted_by_cites = sorted(nodes, key=lambda n: n["citations"], reverse=True)
-    prior_works = [n for n in sorted_by_cites if n["year"] <= 2022][:5] or sorted_by_cites[:5]
+    prior_works = [n for n in sorted_by_cites if n["year"] <= 2022 and n["citations"] > 0][:5] or [n for n in sorted_by_cites if n["citations"] > 0][:5] or sorted_by_cites[:5]
     recent_works = sorted([n for n in nodes if n["year"] >= 2024], key=lambda n: n["citations"], reverse=True)[:5]
 
     return {

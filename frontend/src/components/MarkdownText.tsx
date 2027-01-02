@@ -53,7 +53,7 @@ function renderInline(text: string, onCitationClick?: (index: number) => void, d
               key={`${i}-${nIdx}`}
               type="button"
               onClick={() => onCitationClick?.(idx)}
-              className={`mx-0.5 inline-block rounded px-1.5 py-0.5 text-[11px] font-mono-code font-semibold ${onCitationClick ? "cursor-pointer hover:opacity-80" : "cursor-default"}`}
+              className={`ml-0.5 inline-block rounded px-1.5 py-0.5 text-[11px] font-mono-code font-semibold ${onCitationClick ? "cursor-pointer hover:opacity-80" : "cursor-default"}`}
               style={{ backgroundColor: "var(--accent-soft)", color: "var(--accent-text)" }}
             >
               [{idx}]
