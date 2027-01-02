@@ -169,21 +169,14 @@ export function ChatSidebar() {
   };
 
   return (
-    <>
-      {/* Mobile backdrop */}
-      <div
-        className="fixed inset-0 z-40 bg-black/40 lg:hidden"
-        onClick={() => setSidebarOpen(false)}
-      />
-
-      <aside
-        aria-label="Research Chat Sidebar"
-        className="fixed inset-y-0 left-0 z-50 lg:static lg:z-auto w-72 shrink-0 border-r flex flex-col h-screen lg:h-[calc(100vh-4rem)] lg:sticky lg:top-16"
-        style={{
-          backgroundColor: "var(--bg-surface)",
-          borderColor: "var(--border-subtle)",
-        }}
-      >
+    <aside
+      aria-label="Research Chat Sidebar"
+      className="w-full md:w-64 xl:w-72 shrink-0 border-b md:border-b-0 md:border-r flex flex-col max-h-[55vh] md:max-h-none md:h-[calc(100vh-4rem)] md:sticky md:top-16"
+      style={{
+        backgroundColor: "var(--bg-surface)",
+        borderColor: "var(--border-subtle)",
+      }}
+    >
         {/* Top Actions */}
         <div className="p-3 border-b space-y-2" style={{ borderColor: "var(--border-subtle)" }}>
           <div className="flex items-center justify-between gap-2">
@@ -314,6 +307,5 @@ export function ChatSidebar() {
           </div>
         </div>
       </aside>
-    </>
   );
 }

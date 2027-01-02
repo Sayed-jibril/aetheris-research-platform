@@ -400,7 +400,7 @@ export function TopNavShell({ children }: { children: React.ReactNode }) {
         </div>
       </header>
 
-      <div className="flex flex-1 min-w-0">
+      <div className="flex flex-1 flex-col md:flex-row min-w-0">
         <ChatSidebar />
         <main className="flex-1 min-w-0 mx-auto w-full max-w-6xl px-3 sm:px-6 py-6 sm:py-8">{children}</main>
       </div>

@@ -801,7 +801,7 @@ export function DiscoverHub() {
               }}
             />
           ) : (
-            <div className="lg:flex lg:items-start lg:gap-6">
+            <div className="flex flex-col-reverse md:flex-row md:items-start gap-5 md:gap-6">
               <div className="flex-1 min-w-0 space-y-4">
                 {loading && (
                   <div className="space-y-3">
@@ -1014,17 +1014,14 @@ export function DiscoverHub() {
                 )}
               </div>
 
-              {/* Sticky Viewport-Locked Side-by-Side Drawer on lg+, Below-Header Overlay Sheet on < lg */}
+              {/* In-flow Side-by-Side Drawer on md+, Clean In-Flow Top Panel on < md (Zero Overlap) */}
               {selectedPaper && (
-                <>
-                  <div className="fixed inset-x-0 top-16 bottom-0 z-40 bg-black/40 lg:hidden" onClick={() => setSelectedPaper(null)} />
-                  <aside
-                    role="dialog"
-                    aria-modal="true"
-                    aria-label="Paper Inspector"
-                    className="fixed top-16 bottom-0 right-0 lg:inset-auto z-50 w-full max-w-sm lg:z-auto lg:w-96 lg:max-w-none shrink-0 lg:sticky lg:top-20 lg:h-[calc(100vh-6rem)] flex flex-col border-l lg:border lg:rounded-2xl overflow-hidden shadow-2xl lg:shadow-none"
-                    style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}
-                  >
+                <aside
+                  role="dialog"
+                  aria-label="Paper Inspector"
+                  className="w-full md:w-80 xl:w-96 shrink-0 md:sticky md:top-20 max-h-[75vh] md:max-h-none md:h-[calc(100vh-6rem)] flex flex-col border rounded-2xl overflow-hidden"
+                  style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}
+                >
                     {/* Pinned Paper Context Header */}
                     <div className="border-b p-3.5 space-y-2.5" style={{ borderColor: "var(--border-subtle)" }}>
                       <div className="flex items-start justify-between gap-2">
@@ -1241,7 +1238,6 @@ export function DiscoverHub() {
                       )}
                     </div>
                   </aside>
-                </>
               )}
             </div>
           )}
