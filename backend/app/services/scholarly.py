@@ -968,6 +968,10 @@ async def federated_search(req: PaperSearchRequest) -> list[PaperOut]:
                     existing.is_open_access = True
                 if not existing.doi and p.doi:
                     existing.doi = p.doi
+                if (not existing.authors or any("reviewer" in a.lower() for a in existing.authors)) and p.authors:
+                    existing.authors = p.authors
+                if (not existing.venue or existing.venue == "Semantic Scholar") and p.venue:
+                    existing.venue = p.venue
                 if p.citation_count > existing.citation_count:
                     existing.citation_count = p.citation_count
                 if p.influential_citation_count > existing.influential_citation_count:
@@ -1026,9 +1030,16 @@ async def federated_search(req: PaperSearchRequest) -> list[PaperOut]:
     elif req.sort_by == "citations":
         ranked = sorted(candidates, key=lambda x: (x.citation_count, x.relevance_score), reverse=True)
     else:
+        import math
         ranked = sorted(
             candidates,
-            key=lambda x: (x.relevance_score + (0.06 if (x.year or 0) >= 2023 else 0.0) + (0.05 if (x.abstract or x.tldr) else 0.0), x.citation_count),
+            key=lambda x: (
+                x.relevance_score
+                + min(0.20, math.log10(max(1, x.citation_count)) * 0.045)
+                + (0.04 if (x.year or 0) >= 2023 else 0.0)
+                + (0.05 if (x.abstract or x.tldr) else 0.0),
+                x.citation_count,
+            ),
             reverse=True,
         )
     return ranked[: req.limit]

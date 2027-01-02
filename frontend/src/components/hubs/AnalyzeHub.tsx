@@ -92,8 +92,15 @@ function SimpleSvgChart({ chart }: { chart: ChartSpec }) {
 }
 
 export function AnalyzeHub() {
-  const { activeProject, refreshProjects, notify } = useWorkspace();
+  const { activeProject, refreshProjects, notify, queuedAnalyzeTab, setQueuedAnalyzeTab } = useWorkspace();
   const [subTab, setSubTab] = useState<"pdfs" | "data">("data");
+
+  useEffect(() => {
+    if (queuedAnalyzeTab) {
+      setSubTab(queuedAnalyzeTab);
+      setQueuedAnalyzeTab(null);
+    }
+  }, [queuedAnalyzeTab, setQueuedAnalyzeTab]);
 
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [selected, setSelected] = useState<Dataset | null>(null);

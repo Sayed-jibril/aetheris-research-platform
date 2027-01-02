@@ -27,6 +27,8 @@ interface WorkspaceContextValue {
   setQueuedReviewQuery: (q: string) => void;
   queuedLibraryTab: "library" | "write" | null;
   setQueuedLibraryTab: (t: "library" | "write" | null) => void;
+  queuedAnalyzeTab: "pdfs" | "data" | null;
+  setQueuedAnalyzeTab: (t: "pdfs" | "data" | null) => void;
   chats: ResearchChat[];
   activeChatId: string | null;
   setActiveChatId: (id: string | null) => void;
@@ -50,6 +52,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [queuedReviewQuery, setQueuedReviewQuery] = useState<string>("");
   const [queuedLibraryTab, setQueuedLibraryTab] = useState<"library" | "write" | null>(null);
+  const [queuedAnalyzeTab, setQueuedAnalyzeTab] = useState<"pdfs" | "data" | null>(null);
   const [chats, setChats] = useState<ResearchChat[]>([]);
   const [activeChatId, setActiveChatIdState] = useState<string | null>(null);
   const [chatScopeProjectId, setChatScopeProjectId] = useState<string | null>(null);
@@ -213,6 +216,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setQueuedReviewQuery,
         queuedLibraryTab,
         setQueuedLibraryTab,
+        queuedAnalyzeTab,
+        setQueuedAnalyzeTab,
         chats,
         activeChatId,
         setActiveChatId,

@@ -100,8 +100,9 @@ export function TheorizerView() {
 
         <div className="space-y-4">
           {theories.map((t) => {
-            const citations = t.structured.citations || [];
-            const vars = t.structured.variables;
+            const s = (t.structured || t) as NonNullable<TheoryCard["structured"]>;
+            const citations = s?.citations || [];
+            const vars = s?.variables;
             const onCiteClick = (idx: number) => {
               const found = citations.find((c) => c.index === idx);
               if (found) setActiveCitation(found);
@@ -111,13 +112,13 @@ export function TheorizerView() {
                 <div className="flex flex-wrap items-start justify-between gap-2 border-b pb-3" style={{ borderColor: "var(--border-subtle)" }}>
                   <div className="space-y-1 flex-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      {t.structured.gap_type && (
+                      {s?.gap_type && (
                         <span className="rounded-full px-2.5 py-0.5 text-[10px] font-semibold" style={{ backgroundColor: "var(--accent-soft)", color: "var(--accent-text)" }}>
-                          {t.structured.gap_type}
+                          {s.gap_type}
                         </span>
                       )}
                       <span className="rounded-full px-2.5 py-0.5 text-[10px] font-semibold" style={{ backgroundColor: "var(--amber-soft)", color: "var(--amber)" }}>
-                        {t.structured.status || "PROPOSED HYPOTHESIS — UNVALIDATED"}
+                        {s?.status || "PROPOSED HYPOTHESIS — UNVALIDATED"}
                       </span>
                     </div>
                     <div className="flex items-center gap-2 pt-1">
@@ -189,14 +190,14 @@ export function TheorizerView() {
 
                 <div className="grid gap-3 md:grid-cols-2 text-xs">
                   {[
-                    { label: "Research Problem & Gap", val: t.structured.research_problem },
-                    { label: "Proposed Explanation", val: t.structured.proposed_explanation },
-                    { label: "Supporting Evidence", val: t.structured.supporting_evidence },
-                    { label: "Contradictory / Conflicting Evidence", val: t.structured.contradictory_evidence },
-                    { label: "Testable Predictions", val: t.structured.testable_predictions },
-                    { label: "Proposed Experimental Methodology", val: t.structured.proposed_methodology },
-                    { label: "Required Data & Resources", val: t.structured.required_data },
-                    { label: "Validation Strategy & Limitations", val: [t.structured.validation_strategy, t.structured.limitations].filter(Boolean).join(" — ") },
+                    { label: "Research Problem & Gap", val: s?.research_problem },
+                    { label: "Proposed Explanation", val: s?.proposed_explanation },
+                    { label: "Supporting Evidence", val: s?.supporting_evidence },
+                    { label: "Contradictory / Conflicting Evidence", val: s?.contradictory_evidence },
+                    { label: "Testable Predictions", val: s?.testable_predictions },
+                    { label: "Proposed Experimental Methodology", val: s?.proposed_methodology },
+                    { label: "Required Data & Resources", val: s?.required_data },
+                    { label: "Validation Strategy & Limitations", val: [s?.validation_strategy, s?.limitations].filter(Boolean).join(" — ") },
                   ].map((field) => (
                     <div key={field.label} className="rounded-xl p-3.5 space-y-1" style={{ backgroundColor: "var(--bg-subtle)" }}>
                       <div className="font-semibold">{field.label}</div>

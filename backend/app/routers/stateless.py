@@ -283,7 +283,7 @@ async def run_autodiscovery_stateless(payload: StatelessAutoDiscoveryRequest):
         df = pd.read_csv(io.StringIO(payload.csv_text))
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Invalid dataset payload: {exc}")
-    return await run_autodiscovery(df, payload.context, payload.target_column)
+    return run_autodiscovery(df, payload.context, payload.target_column)
 
 
 # ── Literature Reviews & Theorizer ───────────────────────────────────────────
@@ -427,18 +427,23 @@ async def generate_review_stateless(payload: StatelessReviewRequest):
             "future_directions": f"1. Conduct empirical validation addressing **{payload.query}** with standardized evaluation benchmarks.\n2. Combine multi-paper evidence extraction in **Analyze** with hypothesis generation in **Theorizer**.",
         }
 
-    # Build lightweight extraction table
+    # Build structured extraction matrix matching ReviewMatrixRow schema
     extracted_matrix = []
     for c in citations[:25]:
+        ex = c["excerpt"]
         extracted_matrix.append({
             "index": c["index"],
+            "id": c.get("id") or str(c["index"]),
             "title": c["title"],
             "year": c.get("year"),
             "venue": c.get("venue") or "Scholarly Index",
-            "study_design": "Empirical / Experimental" if "experiment" in c["excerpt"].lower() or "trial" in c["excerpt"].lower() else "Analytical / Review",
-            "sample_or_scope": f"{c.get('citation_count', 0)} citations",
-            "key_finding": c["excerpt"][:200].rsplit(" ", 1)[0] + ("..." if len(c["excerpt"]) > 200 else ""),
+            "methodology": "Empirical / Experimental" if any(k in ex.lower() for k in ("experiment", "trial", "simulation", "survey", "model")) else "Analytical / Review",
+            "dataset": f"{c.get('citation_count', 0)} citations · {c.get('evidence_type', 'Abstract')}",
+            "key_findings": ex[:220].rsplit(" ", 1)[0] + ("..." if len(ex) > 220 else ""),
+            "doi": c.get("doi"),
             "url": c.get("url") or (f"https://doi.org/{c['doi']}" if c.get("doi") else ""),
+            "pdf_url": c.get("pdf_url"),
+            "citation_count": c.get("citation_count") or 0,
         })
 
     elapsed = round(time.perf_counter() - t0, 2)
@@ -530,19 +535,22 @@ async def generate_theories_stateless(payload: StatelessTheorizerRequest):
         out.append({
             "id": str(uuid4()),
             "title": str(item.get("title") or f"Hypothesis on {focus or 'Research Topic'}"),
-            "gap_type": str(item.get("gap_type") or "Methodological Gap"),
-            "scientific_background": str(item.get("scientific_background") or ""),
-            "research_problem": str(item.get("research_problem") or ""),
-            "supporting_evidence": str(item.get("supporting_evidence") or ""),
-            "contradictory_evidence": str(item.get("contradictory_evidence") or ""),
-            "proposed_explanation": str(item.get("proposed_explanation") or ""),
-            "testable_predictions": str(item.get("testable_predictions") or ""),
-            "proposed_methodology": str(item.get("proposed_methodology") or ""),
-            "required_data": str(item.get("required_data") or ""),
-            "limitations": str(item.get("limitations") or ""),
-            "validation_strategy": str(item.get("validation_strategy") or ""),
-            "variables": item.get("variables") if isinstance(item.get("variables"), dict) else {},
-            "citations": citations,
+            "structured": {
+                "gap_type": str(item.get("gap_type") or "Methodological Gap"),
+                "status": "PROPOSED HYPOTHESIS — UNVALIDATED",
+                "scientific_background": str(item.get("scientific_background") or ""),
+                "research_problem": str(item.get("research_problem") or ""),
+                "supporting_evidence": str(item.get("supporting_evidence") or ""),
+                "contradictory_evidence": str(item.get("contradictory_evidence") or ""),
+                "proposed_explanation": str(item.get("proposed_explanation") or ""),
+                "testable_predictions": str(item.get("testable_predictions") or ""),
+                "proposed_methodology": str(item.get("proposed_methodology") or ""),
+                "required_data": str(item.get("required_data") or ""),
+                "limitations": str(item.get("limitations") or ""),
+                "validation_strategy": str(item.get("validation_strategy") or ""),
+                "variables": item.get("variables") if isinstance(item.get("variables"), dict) else {},
+                "citations": citations,
+            },
             "created_at": _now_iso(),
         })
     return out

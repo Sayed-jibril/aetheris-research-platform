@@ -542,37 +542,19 @@ export function PdfAnalysisView() {
                     </div>
 
                     {readerMode === "visual" ? (
-                      <div className="relative bg-slate-900/5 dark:bg-black/20">
-                        <object
-                          key={`${selectedDoc.id}-${viewerPage}`}
-                          data={pdfFileUrl}
-                          type="application/pdf"
-                          className="w-full h-[580px]"
-                          aria-label={`PDF Viewer for ${selectedDoc.title}`}
-                        >
-                          <div className="p-8 text-center text-xs space-y-3" style={{ color: "var(--text-secondary)" }}>
-                            <p>Inline PDF preview is unavailable in this browser pane.</p>
-                            <div className="flex justify-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setReaderMode("text")}
-                                className="rounded-full border px-3.5 py-1.5 font-medium"
-                                style={{ borderColor: "var(--border-subtle)", color: "var(--accent-text)" }}
-                              >
-                                Switch to Text & Search
-                              </button>
-                              <a
-                                href={pdfFileUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 font-semibold text-white"
-                                style={{ backgroundColor: "var(--accent)" }}
-                              >
-                                Open PDF <ExternalLink className="h-3 w-3" />
-                              </a>
-                            </div>
+                      <div className="relative bg-white dark:bg-zinc-900">
+                        {pdfFileUrl ? (
+                          <iframe
+                            key={`${selectedDoc.id}-${viewerPage}`}
+                            src={pdfFileUrl}
+                            className="w-full h-[580px] border-0 bg-white"
+                            title={`PDF Viewer for ${selectedDoc.title}`}
+                          />
+                        ) : (
+                          <div className="flex h-[580px] items-center justify-center text-xs" style={{ color: "var(--text-muted)" }}>
+                            <Loader2 className="h-5 w-5 animate-spin mr-2" /> Loading PDF preview...
                           </div>
-                        </object>
+                        )}
                       </div>
                     ) : (
                       <div className="flex flex-col">

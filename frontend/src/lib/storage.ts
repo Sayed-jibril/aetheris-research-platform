@@ -153,31 +153,60 @@ async function syncProjectCounts(projectId: string): Promise<void> {
   });
 }
 
+let initStarterPromise: Promise<Project[]> | null = null;
+
 export const browserStore = {
   // ── Projects ───────────────────────────────────────────────────────────────
   async listProjects(): Promise<Project[]> {
-    let projects = await getAllFromStore<Project>("projects");
-    if (projects.length === 0) {
-      const ts = nowIso();
-      const starter: Project = {
-        id: makeId(),
-        title: "General Research Workspace",
-        description: "Personal research workspace stored privately in your browser.",
-        discipline: "Interdisciplinary",
-        research_questions: [],
-        notes_markdown: "",
-        draft_markdown: "",
-        paper_count: 0,
-        document_count: 0,
-        dataset_count: 0,
-        review_count: 0,
-        created_at: ts,
-        updated_at: ts,
-      };
-      await putOne("projects", starter);
-      projects = [starter];
+    if (initStarterPromise) return initStarterPromise;
+    initStarterPromise = (async () => {
+      let projects = await getAllFromStore<Project>("projects");
+      // Auto-heal duplicate empty "General Research Workspace" rows if created concurrently earlier
+      const starters = projects.filter((p) => p.title === "General Research Workspace");
+      if (starters.length > 1) {
+        starters.sort(
+          (a, b) =>
+            b.paper_count + b.document_count + b.dataset_count + b.review_count -
+            (a.paper_count + a.document_count + a.dataset_count + a.review_count)
+        );
+        const keep = starters[0];
+        const extras = starters.slice(1).filter(
+          (p) => p.paper_count + p.document_count + p.dataset_count + p.review_count === 0
+        );
+        if (extras.length > 0) {
+          await Promise.all(extras.map((x) => deleteOne("projects", x.id)));
+          const extraIds = new Set(extras.map((x) => x.id));
+          projects = projects.filter((p) => !extraIds.has(p.id) && p.id !== keep.id);
+          projects.unshift(keep);
+        }
+      }
+      if (projects.length === 0) {
+        const ts = nowIso();
+        const starter: Project = {
+          id: makeId(),
+          title: "General Research Workspace",
+          description: "Personal research workspace stored privately in your browser.",
+          discipline: "Interdisciplinary",
+          research_questions: [],
+          notes_markdown: "",
+          draft_markdown: "",
+          paper_count: 0,
+          document_count: 0,
+          dataset_count: 0,
+          review_count: 0,
+          created_at: ts,
+          updated_at: ts,
+        };
+        await putOne("projects", starter);
+        projects = [starter];
+      }
+      return projects.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    })();
+    try {
+      return await initStarterPromise;
+    } finally {
+      initStarterPromise = null;
     }
-    return projects.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   },
 
   async createProject(data: {

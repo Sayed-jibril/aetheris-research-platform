@@ -65,6 +65,8 @@ export function DiscoverHub() {
     activeProject,
     setActivePillar,
     setQueuedReviewQuery,
+    setQueuedAnalyzeTab,
+    setSidebarOpen,
     refreshProjects,
     ensureWorkspaceForQuery,
     notify,
@@ -212,6 +214,9 @@ export function DiscoverHub() {
     setPaperQaHistory([]);
     setPaperQuestion("");
     setAskingPaper(false);
+    if (typeof window !== "undefined" && window.innerWidth < 1280) {
+      setSidebarOpen(false);
+    }
   };
 
   const runSearch = async (
@@ -258,13 +263,15 @@ export function DiscoverHub() {
         global_south_only: globalSouthOnly,
         limit: targetLimit,
       };
+      const activeChat = activeChatId ? chats.find((c) => c.id === activeChatId) : undefined;
+      const sameQuery = Boolean(activeChat && activeChat.query.trim().toLowerCase() === q.toLowerCase());
       if (mode === "ask" && projId) {
         setActiveSubView(overrideLimit ? activeSubView : "answer");
         const res = await api.assistantQuery(projId, q, "auto", filterOpts);
         setAiAnswer(res.answer);
         setPapers(res.papers);
         const savedChat = await api.saveChat({
-          id: activeChatId || undefined,
+          id: sameQuery ? activeChat!.id : undefined,
           title: q.slice(0, 60),
           project_id: chatScopeProjectId,
           intent: "ask",
@@ -283,7 +290,7 @@ export function DiscoverHub() {
         setPapers(res);
         if (!overrideLimit) setAiAnswer("");
         const savedChat = await api.saveChat({
-          id: activeChatId || undefined,
+          id: sameQuery ? activeChat!.id : undefined,
           title: q.slice(0, 60),
           project_id: chatScopeProjectId,
           intent: "papers",
@@ -321,6 +328,9 @@ export function DiscoverHub() {
     setCitationPage(1);
     setHasMoreCitations(false);
     setLoadingRelated(true);
+    if (typeof window !== "undefined" && window.innerWidth < 1280) {
+      setSidebarOpen(false);
+    }
     try {
       const batch = await api.getCitations(p.id, dir, p.openalex_id, p.s2_id, p.doi, p.title, 1, 50);
       setRelatedPapers(batch);
@@ -369,6 +379,7 @@ export function DiscoverHub() {
       await api.importPdfFromUrl(activeProject.id, selectedPaper.title, selectedPaper.pdf_url);
       await refreshProjects();
       notify("Imported PDF into Analyze → PDF Reader", "success");
+      setQueuedAnalyzeTab("pdfs");
       setActivePillar("analyze");
     } catch (err) {
       notify(err instanceof Error ? err.message : "Could not import remote PDF", "error");
@@ -564,6 +575,7 @@ export function DiscoverHub() {
                     <button
                       key={db.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() =>
                         setSelectedSources((prev) =>
                           active ? prev.filter((x) => x !== db.id) : [...prev, db.id]
