@@ -2,7 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import type { AIStatus, PillarId, Project } from "@/lib/types";
+import type { AIStatus, PillarId, Project, ResearchChat } from "@/lib/types";
 
 interface Toast {
   id: string;
@@ -27,6 +27,16 @@ interface WorkspaceContextValue {
   setQueuedReviewQuery: (q: string) => void;
   queuedLibraryTab: "library" | "write" | null;
   setQueuedLibraryTab: (t: "library" | "write" | null) => void;
+  chats: ResearchChat[];
+  activeChatId: string | null;
+  setActiveChatId: (id: string | null) => void;
+  chatScopeProjectId: string | null;
+  setChatScopeProjectId: (id: string | null) => void;
+  refreshChats: () => Promise<ResearchChat[]>;
+  startNewChat: (projectId?: string | null) => void;
+  newChatNonce: number;
+  sidebarOpen: boolean;
+  setSidebarOpen: (open: boolean) => void;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
@@ -40,6 +50,36 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [queuedReviewQuery, setQueuedReviewQuery] = useState<string>("");
   const [queuedLibraryTab, setQueuedLibraryTab] = useState<"library" | "write" | null>(null);
+  const [chats, setChats] = useState<ResearchChat[]>([]);
+  const [activeChatId, setActiveChatIdState] = useState<string | null>(null);
+  const [chatScopeProjectId, setChatScopeProjectId] = useState<string | null>(null);
+  const [newChatNonce, setNewChatNonce] = useState(0);
+  const [sidebarOpen, setSidebarOpenState] = useState(false);
+
+  const setSidebarOpen = useCallback((open: boolean) => {
+    setSidebarOpenState(open);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("evidelo_sidebar_open", String(open));
+    }
+  }, []);
+
+  const setActiveChatId = useCallback((id: string | null) => {
+    setActiveChatIdState(id);
+    if (typeof window !== "undefined") {
+      if (id) localStorage.setItem("evidelo_active_chat_id", id);
+      else localStorage.removeItem("evidelo_active_chat_id");
+    }
+  }, []);
+
+  const refreshChats = useCallback(async () => {
+    try {
+      const list = await api.listChats();
+      setChats(list);
+      return list;
+    } catch {
+      return [];
+    }
+  }, []);
 
   const setActivePillar = useCallback((p: PillarId) => {
     setActivePillarState(p);
@@ -49,6 +89,17 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       window.history.replaceState({}, "", url.toString());
     }
   }, []);
+
+  const startNewChat = useCallback(
+    (projectId: string | null = null) => {
+      setActiveChatId(null);
+      setChatScopeProjectId(projectId);
+      if (projectId) setActiveProjectId(projectId);
+      setNewChatNonce((n) => n + 1);
+      setActivePillar("discover");
+    },
+    [setActiveChatId, setActivePillar]
+  );
 
   const notify = useCallback((message: string, type: "success" | "error" | "info" = "info") => {
     const id = Math.random().toString(36).slice(2);
@@ -71,6 +122,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     api.warmUp();
     refreshProjects();
+    refreshChats().then((list) => {
+      if (typeof window !== "undefined") {
+        const pref = localStorage.getItem("evidelo_sidebar_open");
+        if (list.length > 0 && pref === "true") {
+          setSidebarOpenState(true);
+        }
+        const savedChatId = localStorage.getItem("evidelo_active_chat_id");
+        if (savedChatId && list.some((c) => c.id === savedChatId)) {
+          setActiveChatIdState(savedChatId);
+        }
+      }
+    });
     api.aiStatus().then(setAiStatus).catch(() => setAiStatus({ available: false, models: [] }));
     if (typeof window !== "undefined") {
       const tab = new URLSearchParams(window.location.search).get("tab") as PillarId | null;
@@ -150,6 +213,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setQueuedReviewQuery,
         queuedLibraryTab,
         setQueuedLibraryTab,
+        chats,
+        activeChatId,
+        setActiveChatId,
+        chatScopeProjectId,
+        setChatScopeProjectId,
+        refreshChats,
+        startNewChat,
+        newChatNonce,
+        sidebarOpen,
+        setSidebarOpen,
       }}
     >
       {children}

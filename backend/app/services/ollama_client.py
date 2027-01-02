@@ -147,10 +147,12 @@ async def generate_json(
     return None
 
 
-async def embed_text(text: str, model: str | None = None) -> list[float]:
+async def embed_texts(texts: list[str], input_type: str = "passage") -> list[list[float]]:
+    if not texts:
+        return []
     if settings.nvidia_api_key:
         try:
-            async with httpx.AsyncClient(timeout=15.0) as client:
+            async with httpx.AsyncClient(timeout=25.0) as client:
                 resp = await client.post(
                     "https://integrate.api.nvidia.com/v1/embeddings",
                     headers={
@@ -159,18 +161,32 @@ async def embed_text(text: str, model: str | None = None) -> list[float]:
                     },
                     json={
                         "model": settings.nvidia_embed_model,
-                        "input": [text[:2000]],
-                        "input_type": "passage",
+                        "input": [t[:1800] for t in texts],
+                        "input_type": input_type,
                         "encoding_format": "float",
                         "truncate": "END",
                     },
                 )
                 if resp.status_code == 200:
                     data = resp.json().get("data", [])
-                    if data and isinstance(data[0], dict):
-                        return data[0].get("embedding", [])
+                    out: list[list[float]] = [[] for _ in texts]
+                    for item in data:
+                        if isinstance(item, dict) and isinstance(item.get("index"), int):
+                            idx = item["index"]
+                            if 0 <= idx < len(out):
+                                out[idx] = item.get("embedding", [])
+                    if any(out):
+                        return out
         except Exception:
             pass
+    return [[] for _ in texts]
+
+
+async def embed_text(text: str, model: str | None = None) -> list[float]:
+    if settings.nvidia_api_key:
+        batch = await embed_texts([text], input_type="query")
+        if batch and batch[0]:
+            return batch[0]
 
     target_model = model or settings.default_embed_model
     try:

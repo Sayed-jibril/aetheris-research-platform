@@ -3,13 +3,15 @@ import type {
   LibraryItem,
   LiteratureReview,
   Paper,
+  PdfQaTurn,
   Project,
+  ResearchChat,
   ResearchDocument,
   TheoryCard,
 } from "./types";
 
 const DB_NAME = "aetheris_research_db";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export interface StoredDocument extends ResearchDocument {
   pages: { page_number: number; text: string }[];
@@ -67,6 +69,13 @@ function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains("datasets")) {
         const s = db.createObjectStore("datasets", { keyPath: "id" });
         s.createIndex("project_id", "project_id", { unique: false });
+      }
+      if (!db.objectStoreNames.contains("chats")) {
+        const s = db.createObjectStore("chats", { keyPath: "id" });
+        s.createIndex("project_id", "project_id", { unique: false });
+      }
+      if (!db.objectStoreNames.contains("pdf_chats")) {
+        db.createObjectStore("pdf_chats", { keyPath: "doc_id" });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -352,6 +361,50 @@ export const browserStore = {
     await deleteOne("datasets", datasetId);
     if (ds?.project_id) await syncProjectCounts(ds.project_id);
     return { deleted: true };
+  },
+
+  // ── Research Chats (Sidebar History) ───────────────────────────────────────
+  async listChats(): Promise<ResearchChat[]> {
+    const rows = await getAllFromStore<ResearchChat>("chats");
+    return rows.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  },
+
+  async saveChat(chat: Omit<ResearchChat, "id" | "created_at" | "updated_at"> & { id?: string; created_at?: string }): Promise<ResearchChat> {
+    const ts = nowIso();
+    const existing = chat.id ? await getOne<ResearchChat>("chats", chat.id) : undefined;
+    const saved: ResearchChat = {
+      id: chat.id || makeId(),
+      title: chat.title || chat.query.slice(0, 60) || "New Research Chat",
+      project_id: chat.project_id ?? null,
+      intent: chat.intent,
+      query: chat.query,
+      aiAnswer: chat.aiAnswer,
+      papers: chat.papers,
+      created_at: existing?.created_at || chat.created_at || ts,
+      updated_at: ts,
+    };
+    await putOne("chats", saved);
+    return saved;
+  },
+
+  async renameChat(chatId: string, title: string): Promise<void> {
+    const existing = await getOne<ResearchChat>("chats", chatId);
+    if (!existing) return;
+    await putOne("chats", { ...existing, title: title.trim() || existing.title, updated_at: nowIso() });
+  },
+
+  async deleteChat(chatId: string): Promise<{ deleted: boolean }> {
+    await deleteOne("chats", chatId);
+    return { deleted: true };
+  },
+
+  async getPdfChat(docId: string): Promise<PdfQaTurn[]> {
+    const row = await getOne<{ doc_id: string; turns: PdfQaTurn[] }>("pdf_chats", docId);
+    return row?.turns || [];
+  },
+
+  async savePdfChat(docId: string, turns: PdfQaTurn[]): Promise<void> {
+    await putOne("pdf_chats", { doc_id: docId, turns });
   },
 
   // ── Workspace Backup (Export / Import) ─────────────────────────────────────

@@ -8,7 +8,9 @@ import type {
   LibraryItem,
   LiteratureReview,
   Paper,
+  PdfQaTurn,
   Project,
+  ResearchChat,
   ResearchDocument,
   TheoryCard,
 } from "./types";
@@ -95,6 +97,7 @@ export const api = {
     tldr?: string;
     doi?: string | null;
     pdf_url?: string | null;
+    history?: { question: string; answer: string }[];
   }) =>
     request<{ answer: string; source_used: string }>("/search/papers/ask", {
       method: "POST",
@@ -106,12 +109,21 @@ export const api = {
     direction: "citations" | "references",
     openalexId?: string | null,
     s2Id?: string | null,
-    doi?: string | null
+    doi?: string | null,
+    title?: string | null,
+    page = 1,
+    perPage = 50
   ) => {
-    const params = new URLSearchParams({ paper_id: paperId, direction });
+    const params = new URLSearchParams({
+      paper_id: paperId,
+      direction,
+      page: String(page),
+      per_page: String(perPage),
+    });
     if (openalexId) params.set("openalex_id", openalexId);
     if (s2Id) params.set("s2_id", s2Id);
     if (doi) params.set("doi", doi);
+    if (title) params.set("title", title);
     return request<Paper[]>(`/search/citations?${params.toString()}`);
   },
 
@@ -265,7 +277,7 @@ export const api = {
     };
   },
 
-  askDocument: async (docId: string, question: string) => {
+  askDocument: async (docId: string, question: string, history?: { question: string; answer: string }[]) => {
     const doc = await browserStore.getDocument(docId);
     if (!doc) throw new Error("Document not found in browser storage.");
     return request<{
@@ -278,6 +290,7 @@ export const api = {
         title: doc.title || doc.filename,
         question,
         chunks: doc.chunks,
+        history: history || [],
       }),
     });
   },
@@ -386,6 +399,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ papers, project_id: projectId }),
     }),
+
+  // ── Research Chats & PDF Q&A Persistence (Browser IndexedDB) ───────────────
+  listChats: () => browserStore.listChats(),
+  saveChat: (chat: Omit<ResearchChat, "id" | "created_at" | "updated_at"> & { id?: string; created_at?: string }) =>
+    browserStore.saveChat(chat),
+  renameChat: (chatId: string, title: string) => browserStore.renameChat(chatId, title),
+  deleteChat: (chatId: string) => browserStore.deleteChat(chatId),
+  getPdfChat: (docId: string) => browserStore.getPdfChat(docId),
+  savePdfChat: (docId: string, turns: PdfQaTurn[]) => browserStore.savePdfChat(docId, turns),
 
   // ── Portable Workspace Backup ──────────────────────────────────────────────
   exportWorkspace: () => browserStore.exportWorkspaceJson(),

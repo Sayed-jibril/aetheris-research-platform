@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from ..schemas import PaperSearchRequest
 from ..services.data_service import load_dataframe_from_bytes, profile_dataframe, run_autodiscovery, run_nl_analysis
-from ..services.ollama_client import embed_text, generate_json
+from ..services.ollama_client import embed_texts, generate_json
 from ..services.pdf_service import answer_document_question, extract_comparison_row, parse_pdf_pages
 from ..services.scholarly import federated_search
 
@@ -46,9 +46,10 @@ async def extract_pdf_stateless(file: UploadFile = File(...)):
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Failed to parse PDF: {exc}")
 
+    embs = await embed_texts([ch["content"] for ch in chunks[:40]], input_type="passage")
     enriched_chunks: list[dict[str, Any]] = []
     for idx, ch in enumerate(chunks):
-        emb = await embed_text(ch["content"]) if idx < 12 else []
+        emb = embs[idx] if idx < len(embs) else []
         enriched_chunks.append({**ch, "embedding": emb})
 
     doc_id = str(uuid4())
@@ -92,9 +93,10 @@ async def import_pdf_url_stateless(payload: StatelessImportPdfUrlRequest):
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Failed to parse downloaded PDF: {exc}")
 
+    embs = await embed_texts([ch["content"] for ch in chunks[:40]], input_type="passage")
     enriched_chunks: list[dict[str, Any]] = []
     for idx, ch in enumerate(chunks):
-        emb = await embed_text(ch["content"]) if idx < 12 else []
+        emb = embs[idx] if idx < len(embs) else []
         enriched_chunks.append({**ch, "embedding": emb})
 
     clean_name = re.sub(r"[^a-zA-Z0-9._-]+", "_", payload.title[:60]).strip("_") or "paper"
@@ -162,11 +164,12 @@ class StatelessDocumentAskRequest(BaseModel):
     title: str
     question: str
     chunks: list[dict[str, Any]]
+    history: list[dict[str, str]] = Field(default_factory=list)
 
 
 @router.post("/documents/ask")
 async def ask_document_stateless(payload: StatelessDocumentAskRequest):
-    return await answer_document_question(payload.question, payload.title, payload.chunks)
+    return await answer_document_question(payload.question, payload.title, payload.chunks, payload.history)
 
 
 class StatelessCompareDocItem(BaseModel):

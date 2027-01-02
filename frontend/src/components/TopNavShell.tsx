@@ -12,6 +12,7 @@ import {
   Library,
   Microscope,
   Moon,
+  PanelLeft,
   Pencil,
   Plus,
   Sparkles,
@@ -20,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { ChatSidebar } from "@/components/ChatSidebar";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import type { PillarId } from "@/lib/types";
 
@@ -68,6 +70,8 @@ export function TopNavShell({ children }: { children: React.ReactNode }) {
     toggleTheme,
     notify,
     toasts,
+    sidebarOpen,
+    setSidebarOpen,
   } = useWorkspace();
 
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
@@ -178,8 +182,22 @@ export function TopNavShell({ children }: { children: React.ReactNode }) {
         style={{ backgroundColor: "color-mix(in srgb, var(--bg-surface) 92%, transparent)", borderColor: "var(--border-subtle)" }}
       >
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-3 sm:px-6 py-2.5 md:h-16 md:py-0">
-          {/* Left: Brand + Workspace Switcher */}
+          {/* Left: Sidebar Toggle + Brand + Workspace Switcher */}
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(!sidebarOpen)}
+              title={sidebarOpen ? "Close sidebar" : "Open chats & projects sidebar"}
+              aria-label={sidebarOpen ? "Close sidebar" : "Open sidebar"}
+              className="flex h-8 w-8 items-center justify-center rounded-lg border transition-colors hover:opacity-80 shrink-0"
+              style={{
+                backgroundColor: sidebarOpen ? "var(--accent-soft)" : "var(--bg-subtle)",
+                borderColor: sidebarOpen ? "var(--accent)" : "var(--border-subtle)",
+                color: sidebarOpen ? "var(--accent-text)" : "var(--text-secondary)",
+              }}
+            >
+              <PanelLeft className="h-4 w-4" />
+            </button>
             <button
               onClick={() => setActivePillar("discover")}
               className="flex items-center gap-2.5 shrink-0 group"
@@ -382,7 +400,10 @@ export function TopNavShell({ children }: { children: React.ReactNode }) {
         </div>
       </header>
 
-      <main className="flex-1 mx-auto w-full max-w-6xl px-3 sm:px-6 py-6 sm:py-8">{children}</main>
+      <div className="flex flex-1 min-w-0">
+        <ChatSidebar />
+        <main className="flex-1 min-w-0 mx-auto w-full max-w-6xl px-3 sm:px-6 py-6 sm:py-8">{children}</main>
+      </div>
 
       {/* New Project Modal */}
       {showNewProject && (

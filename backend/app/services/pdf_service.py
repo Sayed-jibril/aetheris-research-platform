@@ -54,34 +54,49 @@ def _cosine_sim(a: list[float], b: list[float]) -> float:
 async def retrieve_relevant_chunks(
     question: str,
     chunks: list[dict[str, Any]],
-    top_k: int = 5,
+    top_k: int = 8,
 ) -> list[dict[str, Any]]:
-    """Hybrid keyword + optional local Ollama embedding retrieval."""
-    q_terms = set(re.findall(r"[a-z0-9]{3,}", question.lower()))
+    """Hybrid keyword + semantic embedding retrieval, with intro/conclusion coverage for broad questions."""
+    if not chunks:
+        return []
+    q_l = question.lower()
+    is_broad = any(
+        k in q_l
+        for k in ("summarize", "summary", "overview", "main finding", "key finding", "objective", "what is this", "about", "conclusion", "methodology", "dataset")
+    )
+    q_terms = set(re.findall(r"[a-z0-9]{3,}", q_l))
     q_emb = await embed_text(question)
 
+    max_page = max((int(c.get("page_number") or 1) for c in chunks), default=1)
     scored: list[tuple[float, dict[str, Any]]] = []
     for ch in chunks:
-        content_l = ch["content"].lower()
+        content_l = (ch.get("content") or "").lower()
         kw_hits = sum(1 for t in q_terms if t in content_l)
         kw_score = kw_hits / max(len(q_terms), 1)
         vec_score = _cosine_sim(q_emb, ch.get("embedding") or [])
-        total = (vec_score * 0.6 + kw_score * 0.4) if (q_emb and ch.get("embedding")) else kw_score
+        total = (vec_score * 0.65 + kw_score * 0.35) if (q_emb and ch.get("embedding")) else kw_score
+        pnum = int(ch.get("page_number") or 1)
+        if is_broad and (pnum <= 2 or pnum >= max(1, max_page - 1)):
+            total += 0.18
         scored.append((total, ch))
 
     scored.sort(key=lambda x: x[0], reverse=True)
-    return [item[1] for item in scored[:top_k]]
+    selected = [item[1] for item in scored[:top_k]]
+    # Preserve reading order by page & chunk index for coherent LLM synthesis
+    selected.sort(key=lambda c: (int(c.get("page_number") or 1), int(c.get("chunk_index") or 0)))
+    return selected
 
 
 async def answer_document_question(
     question: str,
     doc_title: str,
     chunks: list[dict[str, Any]],
+    history: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
-    top_chunks = await retrieve_relevant_chunks(question, chunks, top_k=5)
+    top_chunks = await retrieve_relevant_chunks(question, chunks, top_k=8)
     if not top_chunks:
         return {
-            "answer": "No readable text chunks were found in this document.",
+            "answer": "No selectable text was found in this PDF (it may be a scanned image-only PDF).",
             "evidence": [],
             "grounded": False,
         }
@@ -90,16 +105,29 @@ async def answer_document_question(
         f"[Page {c['page_number']}, Chunk {c['chunk_index']}]: {c['content']}"
         for c in top_chunks
     )
+    history_block = ""
+    if history:
+        turns = []
+        for h in history[-4:]:
+            q_prev = (h.get("question") or "").strip()
+            a_prev = (h.get("answer") or "").strip()
+            if q_prev and a_prev:
+                turns.append(f"User: {q_prev}\nAssistant: {a_prev[:400]}")
+        if turns:
+            history_block = "Previous Conversation Turns:\n" + "\n---\n".join(turns) + "\n\n"
+
     prompt = (
         f"Document: {doc_title}\n"
+        f"{history_block}"
         f"Question: {question}\n\n"
         f"Retrieved Excerpts:\n{context_block}\n\n"
         "RULES FOR 100% ACCURACY:\n"
         "1. Answer STRICTLY using the retrieved excerpts above.\n"
         "2. Cite page numbers inline like (Page 2) and include a brief verbatim quote.\n"
-        "3. If the excerpts do not contain the exact answer, state clearly: 'Not stated in the retrieved document excerpts.'"
+        "3. Be thorough, clear, and directly answer the user's specific question.\n"
+        "4. If the excerpts do not contain the exact answer, state clearly: 'Not stated in the retrieved document excerpts.'"
     )
-    llm_answer = await generate_text(prompt)
+    llm_answer = await generate_text(prompt, timeout=35.0)
     if not llm_answer:
         # Deterministic extractive fallback if Ollama is busy/unavailable
         llm_answer = (

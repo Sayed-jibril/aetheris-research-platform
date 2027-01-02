@@ -28,6 +28,9 @@ async def get_citations(
     openalex_id: str | None = None,
     s2_id: str | None = None,
     doi: str | None = None,
+    title: str | None = None,
+    page: int = 1,
+    per_page: int = 50,
 ):
     return await fetch_paper_citations(
         paper_id=paper_id,
@@ -35,6 +38,9 @@ async def get_citations(
         openalex_id=openalex_id,
         s2_id=s2_id,
         doi=doi,
+        title=title,
+        page=max(1, page),
+        per_page=min(max(1, per_page), 100),
     )
 
 

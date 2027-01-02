@@ -1040,11 +1040,14 @@ async def fetch_paper_citations(
     openalex_id: str | None = None,
     s2_id: str | None = None,
     doi: str | None = None,
+    title: str | None = None,
+    page: int = 1,
+    per_page: int = 50,
 ) -> list[PaperOut]:
-    """Fetch forward (citations) or backward (references) papers via Semantic Scholar or OpenAlex (resolving DOI if needed)."""
-    async with httpx.AsyncClient(timeout=15.0) as client:
+    """Fetch paginated forward (citations) or backward (references) papers via OpenAlex or Semantic Scholar."""
+    async with httpx.AsyncClient(timeout=18.0, follow_redirects=True) as client:
         clean_doi = _normalize_doi(doi)
-        if not openalex_id and not s2_id and clean_doi:
+        if not openalex_id and clean_doi:
             try:
                 lookup = await client.get(
                     f"https://api.openalex.org/works/https://doi.org/{clean_doi}",
@@ -1054,46 +1057,16 @@ async def fetch_paper_citations(
                     openalex_id = (lookup.json().get("id") or "").replace("https://openalex.org/", "")
             except Exception:
                 pass
-        if s2_id:
-            endpoint = "citations" if direction == "citations" else "references"
-            url = f"https://api.semanticscholar.org/graph/v1/paper/{s2_id}/{endpoint}"
+        if not openalex_id and not s2_id and title:
             try:
-                s2_headers = {"x-api-key": settings.semantic_scholar_api_key} if settings.semantic_scholar_api_key else {}
-                resp = await client.get(
-                    url,
-                    params={"limit": 15, "fields": "paperId,externalIds,title,authors,year,venue,abstract,citationCount,isOpenAccess,openAccessPdf"},
-                    headers=s2_headers,
+                lookup = await client.get(
+                    "https://api.openalex.org/works",
+                    params={"search": title[:160], "per-page": 1, "mailto": settings.polite_email},
                 )
-                if resp.status_code == 200:
-                    key = "citingPaper" if direction == "citations" else "citedPaper"
-                    out: list[PaperOut] = []
-                    for row in resp.json().get("data", []):
-                        item = row.get(key) or {}
-                        title = (item.get("title") or "").strip()
-                        if not title:
-                            continue
-                        ext = item.get("externalIds") or {}
-                        doi = _normalize_doi(ext.get("DOI"))
-                        oa_pdf = (item.get("openAccessPdf") or {}).get("url")
-                        out.append(
-                            PaperOut(
-                                id=_paper_id_from_fields(doi, None, item.get("paperId"), ext.get("ArXiv"), title),
-                                doi=doi,
-                                s2_id=item.get("paperId"),
-                                title=title,
-                                authors=[a.get("name", "") for a in (item.get("authors") or [])[:6] if a.get("name")],
-                                year=item.get("year"),
-                                venue=(item.get("venue") or "").strip(),
-                                abstract=(item.get("abstract") or "").strip(),
-                                url=f"https://doi.org/{doi}" if doi else "",
-                                pdf_url=oa_pdf,
-                                is_open_access=bool(item.get("isOpenAccess") or oa_pdf),
-                                citation_count=int(item.get("citationCount") or 0),
-                                source_provider="semanticscholar",
-                                match_explanation=f"{'Cites' if direction == 'citations' else 'Cited by'} selected paper",
-                            )
-                        )
-                    return out
+                if lookup.status_code == 200:
+                    res = lookup.json().get("results") or []
+                    if res:
+                        openalex_id = (res[0].get("id") or "").replace("https://openalex.org/", "")
             except Exception:
                 pass
 
@@ -1103,31 +1076,85 @@ async def fetch_paper_citations(
             try:
                 resp = await client.get(
                     "https://api.openalex.org/works",
-                    params={"filter": filter_expr, "per-page": 15, "mailto": settings.polite_email},
+                    params={
+                        "filter": filter_expr,
+                        "per-page": min(max(1, per_page), 100),
+                        "page": max(1, page),
+                        "sort": "cited_by_count:desc",
+                        "mailto": settings.polite_email,
+                    },
                 )
                 if resp.status_code == 200:
-                    out = []
+                    out: list[PaperOut] = []
                     for item in resp.json().get("results", []):
-                        title = (item.get("title") or "").strip()
-                        if not title:
+                        item_title = (item.get("title") or "").strip()
+                        if not item_title:
                             continue
-                        doi = _normalize_doi(item.get("doi"))
+                        item_doi = _normalize_doi(item.get("doi"))
                         oa = item.get("id", "").replace("https://openalex.org/", "")
                         out.append(
                             PaperOut(
-                                id=_paper_id_from_fields(doi, oa, None, None, title),
-                                doi=doi,
+                                id=_paper_id_from_fields(item_doi, oa, None, None, item_title),
+                                doi=item_doi,
                                 openalex_id=oa,
-                                title=title,
+                                title=item_title,
                                 authors=[a.get("author", {}).get("display_name", "") for a in (item.get("authorships") or [])[:6]],
                                 year=item.get("publication_year"),
                                 venue=((item.get("primary_location") or {}).get("source") or {}).get("display_name", ""),
                                 abstract=_reconstruct_openalex_abstract(item.get("abstract_inverted_index")),
-                                url=f"https://doi.org/{doi}" if doi else item.get("id", ""),
+                                url=f"https://doi.org/{item_doi}" if item_doi else item.get("id", ""),
                                 pdf_url=(item.get("best_oa_location") or {}).get("pdf_url"),
                                 is_open_access=bool((item.get("open_access") or {}).get("is_oa")),
                                 citation_count=int(item.get("cited_by_count") or 0),
                                 source_provider="openalex",
+                                match_explanation=f"{'Cites' if direction == 'citations' else 'Cited by'} selected paper",
+                            )
+                        )
+                    if out:
+                        return out
+            except Exception:
+                pass
+
+        if s2_id:
+            endpoint = "citations" if direction == "citations" else "references"
+            url = f"https://api.semanticscholar.org/graph/v1/paper/{s2_id}/{endpoint}"
+            try:
+                s2_headers = {"x-api-key": settings.semantic_scholar_api_key} if settings.semantic_scholar_api_key else {}
+                resp = await client.get(
+                    url,
+                    params={
+                        "offset": (max(1, page) - 1) * min(max(1, per_page), 100),
+                        "limit": min(max(1, per_page), 100),
+                        "fields": "paperId,externalIds,title,authors,year,venue,abstract,citationCount,isOpenAccess,openAccessPdf",
+                    },
+                    headers=s2_headers,
+                )
+                if resp.status_code == 200:
+                    key = "citingPaper" if direction == "citations" else "citedPaper"
+                    out = []
+                    for row in resp.json().get("data", []):
+                        item = row.get(key) or {}
+                        item_title = (item.get("title") or "").strip()
+                        if not item_title:
+                            continue
+                        ext = item.get("externalIds") or {}
+                        item_doi = _normalize_doi(ext.get("DOI"))
+                        oa_pdf = (item.get("openAccessPdf") or {}).get("url")
+                        out.append(
+                            PaperOut(
+                                id=_paper_id_from_fields(item_doi, None, item.get("paperId"), ext.get("ArXiv"), item_title),
+                                doi=item_doi,
+                                s2_id=item.get("paperId"),
+                                title=item_title,
+                                authors=[a.get("name", "") for a in (item.get("authors") or [])[:6] if a.get("name")],
+                                year=item.get("year"),
+                                venue=(item.get("venue") or "").strip(),
+                                abstract=(item.get("abstract") or "").strip(),
+                                url=f"https://doi.org/{item_doi}" if item_doi else "",
+                                pdf_url=oa_pdf,
+                                is_open_access=bool(item.get("isOpenAccess") or oa_pdf),
+                                citation_count=int(item.get("citationCount") or 0),
+                                source_provider="semanticscholar",
                                 match_explanation=f"{'Cites' if direction == 'citations' else 'Cited by'} selected paper",
                             )
                         )
@@ -1141,25 +1168,39 @@ async def ask_single_paper(payload: PaperAskRequest) -> dict[str, Any]:
     """Answer a question grounded in a specific paper's OA PDF (if reachable) or abstract/TLDR."""
     evidence_text = ""
     source_used = "Abstract & Metadata"
+    pdf_candidate = (payload.pdf_url or "").strip()
+    if "arxiv.org/abs/" in pdf_candidate:
+        pdf_candidate = pdf_candidate.replace("arxiv.org/abs/", "arxiv.org/pdf/")
 
-    if payload.pdf_url:
+    if pdf_candidate:
         try:
-            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-                resp = await client.get(payload.pdf_url, headers={"User-Agent": "EvideloResearchOS/1.0"})
+            async with httpx.AsyncClient(timeout=18.0, follow_redirects=True) as client:
+                resp = await client.get(
+                    pdf_candidate,
+                    headers={"User-Agent": "EvideloResearchOS/1.0", "Accept": "application/pdf,*/*"},
+                )
                 if resp.status_code == 200 and b"%PDF" in resp.content[:1024]:
                     reader = PdfReader(io.BytesIO(resp.content))
+                    q_l = payload.question.lower()
+                    is_broad = any(
+                        k in q_l
+                        for k in ("summarize", "summary", "overview", "main finding", "key finding", "objective", "what is this", "about", "conclusion", "methodology", "dataset")
+                    )
                     q_terms = set(_extract_content_terms(payload.question))
-                    scored_pages: list[tuple[int, int, str]] = []
-                    for i, page in enumerate(reader.pages[:16], start=1):
+                    total_pages = len(reader.pages)
+                    scored_pages: list[tuple[float, int, str]] = []
+                    for i, page in enumerate(reader.pages[:40], start=1):
                         txt = _clean_text(page.extract_text())
                         if txt:
-                            hits = sum(1 for t in q_terms if t in txt.lower())
+                            hits = float(sum(1 for t in q_terms if t in txt.lower()))
+                            if is_broad and (i <= 2 or i >= max(1, total_pages - 1)):
+                                hits += 1.5
                             scored_pages.append((hits, i, txt))
                     scored_pages.sort(key=lambda x: (x[0], -x[1]), reverse=True)
-                    top_pages = sorted(scored_pages[:6], key=lambda x: x[1])
+                    top_pages = sorted(scored_pages[:7], key=lambda x: x[1])
                     if top_pages:
-                        evidence_text = "\n\n".join(f"[Page {i}]: {txt[:950]}" for _, i, txt in top_pages)
-                        source_used = f"Open-Access PDF ({len(reader.pages)} pages, top {len(top_pages)} relevant)"
+                        evidence_text = "\n\n".join(f"[Page {i}]: {txt[:1100]}" for _, i, txt in top_pages)
+                        source_used = f"Open-Access PDF ({total_pages} pages, top {len(top_pages)} relevant)"
         except Exception:
             pass
 
@@ -1172,9 +1213,21 @@ async def ask_single_paper(payload: PaperAskRequest) -> dict[str, Any]:
             "source_used": "Metadata only",
         }
 
+    history_block = ""
+    if payload.history:
+        turns = []
+        for h in payload.history[-4:]:
+            q_p = (h.get("question") or "").strip()
+            a_p = (h.get("answer") or "").strip()
+            if q_p and a_p:
+                turns.append(f"User: {q_p}\nAssistant: {a_p[:360]}")
+        if turns:
+            history_block = "Previous Conversation Turns:\n" + "\n---\n".join(turns) + "\n\n"
+
     prompt = (
         f"Paper Title: {payload.title}\n"
-        f"Source Material ({source_used}):\n{evidence_text[:5200]}\n\n"
+        f"{history_block}"
+        f"Source Material ({source_used}):\n{evidence_text[:6800]}\n\n"
         f"User Question: {payload.question}\n\n"
         "RULES FOR 100% ACCURACY:\n"
         "1. Answer STRICTLY from the source material above. Never use outside/pretrained assumptions.\n"

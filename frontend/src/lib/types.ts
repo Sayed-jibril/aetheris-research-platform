@@ -265,3 +265,22 @@ export interface AIStatus {
   active_embed?: string | null;
   error?: string;
 }
+
+export interface ResearchChat {
+  id: string;
+  title: string;
+  project_id: string | null;
+  intent: "ask" | "papers" | "review";
+  query: string;
+  aiAnswer: string;
+  papers: Paper[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PdfQaTurn {
+  id: string;
+  question: string;
+  answer: string;
+  evidence: { page_number: number; chunk_index: number; excerpt: string }[];
+}

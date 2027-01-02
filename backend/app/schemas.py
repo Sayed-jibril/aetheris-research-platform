@@ -54,6 +54,7 @@ class PaperAskRequest(BaseModel):
     tldr: str = ""
     doi: str | None = None
     pdf_url: str | None = None
+    history: list[dict[str, str]] = []
 
 
 class PaperOut(BaseModel):

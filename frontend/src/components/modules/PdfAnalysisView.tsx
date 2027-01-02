@@ -109,6 +109,14 @@ export function PdfAnalysisView() {
       .then(setPages)
       .catch(() => setPages([]))
       .finally(() => setLoadingPages(false));
+    api
+      .getPdfChat(selectedDoc.id)
+      .then((savedTurns) => {
+        if (savedTurns.length > 0) {
+          setQaHistoryByDoc((prev) => ({ ...prev, [selectedDoc.id]: savedTurns }));
+        }
+      })
+      .catch(() => {});
   }, [selectedDoc?.id]);
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -174,7 +182,8 @@ export function PdfAnalysisView() {
     setAsking(true);
     if (!overrideQ) setQuestion("");
     try {
-      const res = await api.askDocument(targetDocId, q);
+      const priorTurns = (qaHistoryByDoc[targetDocId] || []).map((t) => ({ question: t.question, answer: t.answer }));
+      const res = await api.askDocument(targetDocId, q, priorTurns);
       if (seq === askSeqRef.current) {
         const turn: QaTurn = {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -182,10 +191,14 @@ export function PdfAnalysisView() {
           answer: res.answer,
           evidence: res.evidence || [],
         };
-        setQaHistoryByDoc((prev) => ({
-          ...prev,
-          [targetDocId]: [...(prev[targetDocId] || []), turn],
-        }));
+        setQaHistoryByDoc((prev) => {
+          const nextList = [...(prev[targetDocId] || []), turn];
+          api.savePdfChat(targetDocId, nextList).catch(() => {});
+          return {
+            ...prev,
+            [targetDocId]: nextList,
+          };
+        });
         if (res.evidence?.[0]?.page_number) {
           setViewerPage(res.evidence[0].page_number);
         }

@@ -61,7 +61,20 @@ function formatCitation(p: Paper, style: "apa" | "ieee" | "harvard" | "bibtex" |
 }
 
 export function DiscoverHub() {
-  const { activeProject, setActivePillar, setQueuedReviewQuery, refreshProjects, ensureWorkspaceForQuery, notify } = useWorkspace();
+  const {
+    activeProject,
+    setActivePillar,
+    setQueuedReviewQuery,
+    refreshProjects,
+    ensureWorkspaceForQuery,
+    notify,
+    chats,
+    activeChatId,
+    setActiveChatId,
+    chatScopeProjectId,
+    refreshChats,
+    newChatNonce,
+  } = useWorkspace();
 
   const [intent, setIntent] = useState<"ask" | "papers" | "review">("ask");
   const [query, setQuery] = useState("");
@@ -100,12 +113,16 @@ export function DiscoverHub() {
   const [drawerTab, setDrawerTab] = useState<"details" | "ask" | "citations" | "references">("details");
   const [relatedPapers, setRelatedPapers] = useState<Paper[]>([]);
   const [loadingRelated, setLoadingRelated] = useState(false);
+  const [loadingMoreRelated, setLoadingMoreRelated] = useState(false);
+  const [citationPage, setCitationPage] = useState(1);
+  const [hasMoreCitations, setHasMoreCitations] = useState(false);
+  const [importingToReader, setImportingToReader] = useState(false);
   const askSeqRef = useRef(0);
 
-  // Ask This Paper state
+  // Ask This Paper state (multi-turn per paper)
   const [paperQuestion, setPaperQuestion] = useState("");
   const [askingPaper, setAskingPaper] = useState(false);
-  const [paperAnswer, setPaperAnswer] = useState<{ answer: string; source_used: string } | null>(null);
+  const [paperQaHistory, setPaperQaHistory] = useState<{ question: string; answer: string; source_used: string }[]>([]);
 
   // Citation Style Modal
   const [citeModalPaper, setCiteModalPaper] = useState<Paper | null>(null);
@@ -142,6 +159,31 @@ export function DiscoverHub() {
     });
   }, [activeProject]);
 
+  // Restore saved chat when activeChatId changes (including after browser refresh)
+  useEffect(() => {
+    if (!activeChatId) return;
+    const found = chats.find((c) => c.id === activeChatId);
+    if (!found) return;
+    setQuery(found.query);
+    setIntent(found.intent);
+    setAiAnswer(found.aiAnswer);
+    setPapers(found.papers);
+    setHasSearched(true);
+    setActiveSubView(found.intent === "ask" && found.aiAnswer ? "answer" : "papers");
+    setSelectedPaper(null);
+  }, [activeChatId, chats]);
+
+  // Clear composer when user clicks "New Chat" in sidebar
+  useEffect(() => {
+    if (newChatNonce === 0) return;
+    setQuery("");
+    setAiAnswer("");
+    setPapers([]);
+    setHasSearched(false);
+    setSelectedPaper(null);
+    setActiveSubView("answer");
+  }, [newChatNonce]);
+
   // Instant 0ms client-side filtering & sorting across both Ask and Find Papers modes
   const displayedPapers = useMemo(() => {
     const minCit = minCitations ? Number(minCitations) : null;
@@ -167,7 +209,8 @@ export function DiscoverHub() {
     askSeqRef.current += 1;
     setSelectedPaper(p);
     setDrawerTab(tab);
-    setPaperAnswer(null);
+    setPaperQaHistory([]);
+    setPaperQuestion("");
     setAskingPaper(false);
   };
 
@@ -220,6 +263,17 @@ export function DiscoverHub() {
         const res = await api.assistantQuery(projId, q, "auto", filterOpts);
         setAiAnswer(res.answer);
         setPapers(res.papers);
+        const savedChat = await api.saveChat({
+          id: activeChatId || undefined,
+          title: q.slice(0, 60),
+          project_id: chatScopeProjectId,
+          intent: "ask",
+          query: q,
+          aiAnswer: res.answer,
+          papers: res.papers,
+        });
+        setActiveChatId(savedChat.id);
+        await refreshChats();
       } else {
         setActiveSubView("papers");
         const res = await api.searchPapers({
@@ -228,6 +282,17 @@ export function DiscoverHub() {
         });
         setPapers(res);
         if (!overrideLimit) setAiAnswer("");
+        const savedChat = await api.saveChat({
+          id: activeChatId || undefined,
+          title: q.slice(0, 60),
+          project_id: chatScopeProjectId,
+          intent: "papers",
+          query: q,
+          aiAnswer: "",
+          papers: res,
+        });
+        setActiveChatId(savedChat.id);
+        await refreshChats();
       }
     } catch (err) {
       notify(err instanceof Error ? err.message : "Search failed", "error");
@@ -252,33 +317,85 @@ export function DiscoverHub() {
     askSeqRef.current += 1;
     setSelectedPaper(p);
     setDrawerTab(dir);
-    setPaperAnswer(null);
+    setPaperQaHistory([]);
+    setCitationPage(1);
+    setHasMoreCitations(false);
     setLoadingRelated(true);
     try {
-      setRelatedPapers(await api.getCitations(p.id, dir, p.openalex_id, p.s2_id, p.doi));
+      const batch = await api.getCitations(p.id, dir, p.openalex_id, p.s2_id, p.doi, p.title, 1, 50);
+      setRelatedPapers(batch);
+      setHasMoreCitations(batch.length >= 50);
     } catch {
       setRelatedPapers([]);
+      setHasMoreCitations(false);
     } finally {
       setLoadingRelated(false);
     }
   };
 
+  const handleLoadMoreCitations = async () => {
+    if (!selectedPaper || (drawerTab !== "citations" && drawerTab !== "references") || loadingMoreRelated) return;
+    const nextPage = citationPage + 1;
+    setLoadingMoreRelated(true);
+    try {
+      const batch = await api.getCitations(
+        selectedPaper.id,
+        drawerTab,
+        selectedPaper.openalex_id,
+        selectedPaper.s2_id,
+        selectedPaper.doi,
+        selectedPaper.title,
+        nextPage,
+        50
+      );
+      setRelatedPapers((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        const extra = batch.filter((x) => !seen.has(x.id));
+        return [...prev, ...extra];
+      });
+      setCitationPage(nextPage);
+      setHasMoreCitations(batch.length >= 50);
+    } catch {
+      setHasMoreCitations(false);
+    } finally {
+      setLoadingMoreRelated(false);
+    }
+  };
+
+  const handleOpenInPdfReader = async () => {
+    if (!selectedPaper?.pdf_url || !activeProject) return;
+    setImportingToReader(true);
+    try {
+      await api.importPdfFromUrl(activeProject.id, selectedPaper.title, selectedPaper.pdf_url);
+      await refreshProjects();
+      notify("Imported PDF into Analyze → PDF Reader", "success");
+      setActivePillar("analyze");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not import remote PDF", "error");
+    } finally {
+      setImportingToReader(false);
+    }
+  };
+
   const handleAskPaper = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedPaper || !paperQuestion.trim()) return;
+    const q = paperQuestion.trim();
+    if (!selectedPaper || !q) return;
     const seq = ++askSeqRef.current;
     setAskingPaper(true);
+    setPaperQuestion("");
     try {
       const res = await api.askPaper({
-        question: paperQuestion.trim(),
+        question: q,
         title: selectedPaper.title,
         abstract: selectedPaper.abstract,
         tldr: selectedPaper.tldr,
         doi: selectedPaper.doi,
         pdf_url: selectedPaper.pdf_url,
+        history: paperQaHistory.map((h) => ({ question: h.question, answer: h.answer })),
       });
       if (seq === askSeqRef.current) {
-        setPaperAnswer(res);
+        setPaperQaHistory((prev) => [...prev, { question: q, answer: res.answer, source_used: res.source_used }]);
       }
     } catch (err) {
       if (seq === askSeqRef.current) {
@@ -1006,6 +1123,18 @@ export function DiscoverHub() {
                         </>
                       ) : drawerTab === "ask" ? (
                         <div className="space-y-3">
+                          {selectedPaper.pdf_url && (
+                            <button
+                              type="button"
+                              onClick={handleOpenInPdfReader}
+                              disabled={importingToReader}
+                              className="w-full flex items-center justify-center gap-1.5 rounded-xl border py-1.5 text-[11px] font-medium hover:opacity-85 disabled:opacity-50"
+                              style={{ borderColor: "var(--border-subtle)", color: "var(--accent-text)", backgroundColor: "var(--bg-subtle)" }}
+                            >
+                              {importingToReader ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5" />}
+                              {importingToReader ? "Importing PDF..." : "Open in Full PDF Reader (Analyze)"}
+                            </button>
+                          )}
                           <form onSubmit={handleAskPaper} className="space-y-2">
                             <textarea
                               rows={3}
@@ -1025,14 +1154,15 @@ export function DiscoverHub() {
                               {askingPaper ? "Reading paper..." : "Ask This Paper"}
                             </button>
                           </form>
-                          {paperAnswer && (
-                            <div className="rounded-xl p-3.5 space-y-2" style={{ backgroundColor: "var(--bg-subtle)" }}>
+                          {paperQaHistory.map((turn, idx) => (
+                            <div key={idx} className="rounded-xl p-3.5 space-y-2 border" style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-subtle)" }}>
+                              <div className="text-xs font-semibold">{turn.question}</div>
                               <div className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: "var(--accent-text)" }}>
-                                Grounded in: {paperAnswer.source_used}
+                                Grounded in: {turn.source_used}
                               </div>
-                              <MarkdownText content={paperAnswer.answer} className="text-xs" />
+                              <MarkdownText content={turn.answer} className="text-xs" />
                             </div>
-                          )}
+                          ))}
                         </div>
                       ) : loadingRelated ? (
                         <div className="flex justify-center py-10">
@@ -1096,6 +1226,18 @@ export function DiscoverHub() {
                             </div>
                           );
                         })
+                      )}
+                      {!loadingRelated && hasMoreCitations && (drawerTab === "citations" || drawerTab === "references") && (
+                        <button
+                          type="button"
+                          onClick={handleLoadMoreCitations}
+                          disabled={loadingMoreRelated}
+                          className="w-full flex items-center justify-center gap-1.5 rounded-xl border py-2 text-xs font-semibold hover:opacity-85 disabled:opacity-50"
+                          style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-subtle)", color: "var(--accent-text)" }}
+                        >
+                          {loadingMoreRelated ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                          {loadingMoreRelated ? "Loading more..." : `Load 50 More (${relatedPapers.length} loaded)`}
+                        </button>
                       )}
                     </div>
                   </aside>
