@@ -192,7 +192,7 @@ export function SynthesizeHub() {
                 <button
                   type="submit"
                   disabled={generating || !query.trim()}
-                  className="flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold text-white disabled:opacity-60"
+                  className="flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold text-white disabled:opacity-45 disabled:cursor-not-allowed"
                   style={{ backgroundColor: "var(--accent)" }}
                 >
                   {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <BookOpen className="h-4 w-4" />}
@@ -202,7 +202,7 @@ export function SynthesizeHub() {
             </form>
 
             {reviews.length > 1 && (
-              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+              <div className="flex flex-wrap items-center gap-2 pb-1">
                 {Array.from(
                   reviews.reduce((map, rev) => {
                     const key = rev.query.trim().toLowerCase();
@@ -213,7 +213,7 @@ export function SynthesizeHub() {
                   <button
                     key={rev.id}
                     onClick={() => setActiveReview(rev)}
-                    className="shrink-0 rounded-full border px-3 py-1 text-xs font-medium"
+                    className="max-w-full truncate rounded-full border px-3 py-1 text-xs font-medium"
                     style={{
                       backgroundColor: activeReview?.id === rev.id ? "var(--accent-soft)" : "var(--bg-surface)",
                       borderColor: activeReview?.id === rev.id ? "var(--accent)" : "var(--border-subtle)",
@@ -236,7 +236,7 @@ export function SynthesizeHub() {
                     </div>
                     <h2 className="font-serif-academic text-xl font-semibold leading-snug">{activeReview.query}</h2>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 max-w-full">
                     <button
                       type="button"
                       onClick={async () => {

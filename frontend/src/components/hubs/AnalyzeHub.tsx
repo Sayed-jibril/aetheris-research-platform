@@ -142,6 +142,7 @@ export function AnalyzeHub() {
     setDiscoveryReport(null);
     setSelectedExp(null);
     setShowCodeId(null);
+    setTargetColumn("");
   }, [selected?.id]);
 
   useEffect(() => {
@@ -610,7 +611,7 @@ export function AnalyzeHub() {
                           { value: "", label: "All Columns" },
                           ...(selected.profile?.columns || []).map((c) => ({
                             value: c.name,
-                            label: `Target: ${c.name}`,
+                            label: c.name,
                           })),
                         ]}
                       />

@@ -992,10 +992,17 @@ async def federated_search(req: PaperSearchRequest) -> list[PaperOut]:
     astro_noise = ("solar flare", "heliosphere", "coronal", "neutrino", "magnetic cloud", "chromosphere", "photosphere", "sunspot", "solar wind", "solar cycle", "meridional flow", "dynamo")
     gs_terms = ("africa", "sub-saharan", "kenya", "nigeria", "ghana", "ethiopia", "tanzania", "uganda", "rwanda", "south africa", "zambia", "zimbabwe", "india", "bangladesh", "pakistan", "indonesia", "brazil", "developing countr", "global south")
 
+    import html as _html
     content_terms = _extract_content_terms(req.query)
     candidates: list[PaperOut] = []
     any_term_hit = False
     for p in merged.values():
+        if p.title:
+            p.title = re.sub(r"<[^>]+>", " ", _html.unescape(p.title)).strip()
+            p.title = re.sub(r"\s+", " ", p.title)
+        if p.abstract:
+            p.abstract = re.sub(r"<[^>]+>", " ", _html.unescape(p.abstract)).strip()
+            p.abstract = re.sub(r"\s+", " ", p.abstract)
         text_l = f"{p.title} {p.abstract}".lower()
         if is_energy_query and any(bad in text_l for bad in astro_noise):
             continue

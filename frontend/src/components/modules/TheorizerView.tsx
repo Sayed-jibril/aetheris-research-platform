@@ -35,7 +35,7 @@ export function TheorizerView() {
     try {
       const created = await api.generateTheories(activeProject.id, topicFocus.trim());
       setTheories((prev) => [...created, ...prev]);
-      notify(`Generated ${created.length} evidence-grounded hypotheses`, "success");
+      notify(`Generated ${created.length} evidence-grounded ${created.length === 1 ? "hypothesis" : "hypotheses"}`, "success");
     } catch {
       notify("Theory generation failed", "error");
     } finally {

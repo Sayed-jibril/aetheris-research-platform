@@ -110,9 +110,15 @@ export function LibraryWriteHub() {
       })
       .join("\n");
     setDraft((prev) => {
-      // Replace existing References section if present so we never duplicate it
-      const stripped = prev.replace(/\n*## References[\s\S]*$/i, "").trim();
-      return `${stripped}\n\n## References\n\n${refs}\n`;
+      // Replace only the ## References section (up to the next ## heading if any), preserving sections after it
+      const refMatch = prev.match(/\n*## References\b[\s\S]*?(?=\n## |\s*$)/i);
+      if (refMatch) {
+        const idx = refMatch.index ?? prev.length;
+        const before = prev.slice(0, idx).trim();
+        const after = prev.slice(idx + refMatch[0].length).trim();
+        return [before, `## References\n\n${refs}`, after].filter(Boolean).join("\n\n") + "\n";
+      }
+      return `${prev.trim()}\n\n## References\n\n${refs}\n`.trimStart();
     });
     notify("Updated formatted References list", "success");
   };

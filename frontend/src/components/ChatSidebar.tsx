@@ -198,7 +198,7 @@ export function ChatSidebar() {
               onClick={() => setSidebarOpen(false)}
               title="Close sidebar"
               aria-label="Close sidebar"
-              className="flex h-8 w-8 items-center justify-center rounded-xl border transition-colors hover:opacity-80"
+              className="flex md:hidden h-8 w-8 items-center justify-center rounded-xl border transition-colors hover:opacity-80"
               style={{
                 backgroundColor: "var(--bg-subtle)",
                 borderColor: "var(--border-subtle)",

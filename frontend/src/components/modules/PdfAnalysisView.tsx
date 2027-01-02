@@ -199,7 +199,7 @@ export function PdfAnalysisView() {
             [targetDocId]: nextList,
           };
         });
-        if (res.evidence?.[0]?.page_number) {
+        if (viewerPage === 1 && res.evidence?.[0]?.page_number) {
           setViewerPage(res.evidence[0].page_number);
         }
       }
@@ -246,7 +246,12 @@ export function PdfAnalysisView() {
   const handleAddColumn = (e: React.FormEvent) => {
     e.preventDefault();
     const col = newColumn.trim();
-    if (!col || compareColumns.includes(col)) return;
+    if (!col) return;
+    if (compareColumns.some((c) => c.toLowerCase() === col.toLowerCase())) {
+      notify(`Column "${col}" is already in the table`, "info");
+      setNewColumn("");
+      return;
+    }
     setCompareColumns((prev) => [...prev, col]);
     setNewColumn("");
   };

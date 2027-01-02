@@ -66,6 +66,7 @@ export function DiscoverHub() {
     setActivePillar,
     setQueuedReviewQuery,
     setQueuedAnalyzeTab,
+    sidebarOpen,
     setSidebarOpen,
     refreshProjects,
     ensureWorkspaceForQuery,
@@ -120,6 +121,7 @@ export function DiscoverHub() {
   const [hasMoreCitations, setHasMoreCitations] = useState(false);
   const [importingToReader, setImportingToReader] = useState(false);
   const askSeqRef = useRef(0);
+  const paperInspectorRef = useRef<HTMLElement | null>(null);
 
   // Ask This Paper state (multi-turn per paper)
   const [paperQuestion, setPaperQuestion] = useState("");
@@ -186,6 +188,25 @@ export function DiscoverHub() {
     setActiveSubView("answer");
   }, [newChatNonce]);
 
+  // Prevent 3-column squishing on tablet (<1280px) when user opens left sidebar
+  useEffect(() => {
+    if (sidebarOpen && typeof window !== "undefined" && window.innerWidth < 1280) {
+      setSelectedPaper(null);
+    }
+  }, [sidebarOpen]);
+
+  // Scroll Paper Inspector into view on mobile (<768px) when opened from down the feed
+  useEffect(() => {
+    if (selectedPaper && typeof window !== "undefined" && window.innerWidth < 768) {
+      setTimeout(() => {
+        const el = paperInspectorRef.current;
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+        window.scrollTo({ top: Math.max(0, rect.top + window.scrollY - 84), behavior: "smooth" });
+      }, 80);
+    }
+  }, [selectedPaper?.id]);
+
   // Instant 0ms client-side filtering & sorting across both Ask and Find Papers modes
   const displayedPapers = useMemo(() => {
     const minCit = minCitations ? Number(minCitations) : null;
@@ -196,6 +217,7 @@ export function DiscoverHub() {
       if (yFrom !== null && !Number.isNaN(yFrom) && (!p.year || p.year < yFrom)) return false;
       if (yTo !== null && !Number.isNaN(yTo) && (!p.year || p.year > yTo)) return false;
       if (openAccessOnly && !p.is_open_access && !p.pdf_url) return false;
+      if (globalSouthOnly && !p.is_global_south) return false;
       return true;
     });
     if (sortBy === "recent") {
@@ -205,7 +227,7 @@ export function DiscoverHub() {
       return filtered.sort((a, b) => b.citation_count - a.citation_count);
     }
     return filtered;
-  }, [papers, sortBy, minCitations, yearFrom, yearTo, openAccessOnly]);
+  }, [papers, sortBy, minCitations, yearFrom, yearTo, openAccessOnly, globalSouthOnly]);
 
   const openPaperDrawer = (p: Paper, tab: "details" | "ask") => {
     askSeqRef.current += 1;
@@ -553,7 +575,7 @@ export function DiscoverHub() {
                 <button
                   type="submit"
                   disabled={loading || !query.trim() || selectedSources.length === 0}
-                  className="flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                  className="flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-45 disabled:cursor-not-allowed"
                   style={{ backgroundColor: "var(--accent)" }}
                 >
                   {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowRight className="h-3.5 w-3.5" />}
@@ -1029,6 +1051,7 @@ export function DiscoverHub() {
               {/* In-flow Side-by-Side Drawer on md+, Clean In-Flow Top Panel on < md (Zero Overlap) */}
               {selectedPaper && (
                 <aside
+                  ref={paperInspectorRef}
                   role="dialog"
                   aria-label="Paper Inspector"
                   className="w-full md:w-80 xl:w-96 shrink-0 md:sticky md:top-20 max-h-[75vh] md:max-h-none md:h-[calc(100vh-6rem)] flex flex-col border rounded-2xl overflow-hidden"
